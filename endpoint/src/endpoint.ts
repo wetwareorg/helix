@@ -315,7 +315,7 @@ function agentCard(url: URL): Response {
     ],
     provider: { organization: "wetware", url: url.origin },
     version: "1",
-    documentationUrl: "https://github.com/wetware-hq/helix",
+    documentationUrl: "https://github.com/wetwareorg/helix",
     capabilities: { streaming: false, pushNotifications: false, extendedAgentCard: false },
     defaultInputModes: ["application/json", "text/plain"],
     defaultOutputModes: ["text/markdown", "application/json"],

@@ -48,7 +48,7 @@ seal = "systems/seal-page.md"
 - Not a source of clinical advice, dosing, or wet-lab synthesis protocols (see `DISCLAIMER`).
 - Not a Wikipedia mirror. Wikipedia and Wikidata are read-only discovery inputs, never evidence (`docs/pin-references.md`).
 - Not a payment system. Contribution terms reuse x402 envelopes with the `helix-sign` scheme, which moves no money.
-- Not a token issuer. Chromosome tokens are minted, printed (polymerized) and transferred only in `wetware-hq/bases`; helix reads their state through pins and never signs a chain transaction.
+- Not a token issuer. Chromosome tokens are minted, printed (polymerized) and transferred only in `wetwareorg/bases`; helix reads their state through pins and never signs a chain transaction.
 
 ## §0 IDs
 
@@ -67,13 +67,13 @@ cid := ^cid:[0-9a-f]{64}$                     # a claim reference, never a page 
 | `pdb` | structure | `^[1-9][A-Z0-9]{3}$` | `pdb:1M17` | wwPDB |
 | `chebi` | small molecule | `^[1-9][0-9]*$` | `chebi:15377` | ChEBI |
 | `pmid` | paper | `^[1-9][0-9]*$` | `pmid:4913914` | PubMed / Europe PMC |
-| `dna` | synthetic chromosome, one `Bases` ERC-721 token | `^[0-9a-f]{32}$` (the 128-bit token id) | `dna:2407f4cf57fef567cfc6672450d7c108` | `genome.json` `chain` (`wetware-hq/bases`) |
+| `dna` | synthetic chromosome, one `Bases` ERC-721 token | `^[0-9a-f]{32}$` (the 128-bit token id) | `dna:2407f4cf57fef567cfc6672450d7c108` | `genome.json` `chain` (`wetwareorg/bases`) |
 | `rna`, `aas` | unnamed sequence | reserved | — | none yet |
 
 - The reference must match its namespace pattern exactly, so each object has one spelling (`pdb:1m17` is refused). Any other namespace, `aa:` and `doi:10.1038/...` are refused with `bad_id`.
 - A `dna:` page is a synthetic chromosome, the first-class asset of the chain. Its unit is the base (1 base, n bases). Its authority is the `Bases` contract named in `genome.json` `chain`; with `chain` null no `dna:` page can be created (`unknown_locus`). The sequence is never stored: the token holds only a commitment to it (`sequence-root`) and its length in bases, and both are fixed once committed at mint. Polymerizable means printable: the chromosome is a real-world asset, and `polymerize` records a print of the committed sequence without changing it.
-- Each print is a `printed` claim: print number and receipt, read from the `Polymerized` log at its block (`docs/pin-references.md` §Chain rows). A print happens once, so `printed` is never superseded. A reader replays the print chain from `sequence-root` (`head = keccak256(head || receipt)`) over the distinct `printed` values in print-number order, refuted or not (a finalized log is the print, so every one is folded), each print number once (two claims for one print, such as a higher `read`, bind the same log and hold the same value), and checks it against `headOf`. A receipt is the head of the print's read-back `loop1` (`wetware-hq/web` contract §12); it commits to that read-back frame for replay against the committed sequence.
-- `plan` is scratch only: a `tess1` plan root, machine and part count an agent proposes as the way to build the committed sequence (`wetware-hq/tesseract` contract §9). It is a hypothesis, so it renders under Hypotheses, never as a fact, and it never becomes a `printed` receipt: a print's read-back is what can agree with it. A plan's target root is the unsalted `sha256` of the sequence, while `sequence-root` is the `Bases` commitment `sha256(salt ‖ bases)`, so the two cannot be compared — the claim binds by subject, and `length` is what a reader without the salt checks against the plan's part spans.
+- Each print is a `printed` claim: print number and receipt, read from the `Polymerized` log at its block (`docs/pin-references.md` §Chain rows). A print happens once, so `printed` is never superseded. A reader replays the print chain from `sequence-root` (`head = keccak256(head || receipt)`) over the distinct `printed` values in print-number order, refuted or not (a finalized log is the print, so every one is folded), each print number once (two claims for one print, such as a higher `read`, bind the same log and hold the same value), and checks it against `headOf`. A receipt is the head of the print's read-back `loop1` (`wetwareorg/web` contract §12); it commits to that read-back frame for replay against the committed sequence.
+- `plan` is scratch only: a `tess1` plan root, machine and part count an agent proposes as the way to build the committed sequence (`wetwareorg/tesseract` contract §9). It is a hypothesis, so it renders under Hypotheses, never as a fact, and it never becomes a `printed` receipt: a print's read-back is what can agree with it. A plan's target root is the unsalted `sha256` of the sequence, while `sequence-root` is the `Bases` commitment `sha256(salt ‖ bases)`, so the two cannot be compared — the claim binds by subject, and `length` is what a reader without the salt checks against the plan's part spans.
 - On a `dna:` page, `sequence-root` and `length` are fixed at mint, and no `dna:` claim is superseded. A reader queries mutable token state directly from the chain.
 - `rna:` and `aas:` are reserved for sequence-addressed pages. The prototype does not create them, because it has no canonical sequence form or authority to resolve against.
 - A DOI is reached through its `pmid:` (`skills/resolve-locus.md`), never used as an ID.
@@ -259,9 +259,9 @@ Endpoint, verifier, sealer, reader and oracle keys are listed in `genome.json` `
 
 ## Citations
 
-- x402 v2, `x402-foundation/x402` at `ad9a38fdd1800641d17fc73a947156471265fef2`; mapping in `wetware-hq/_study` PR #1 (`x402/NOTES.md`). Claim: envelopes, add-only extension rule, verify/settle split, reason codes, custom schemes. Boundary: helix moves no money.
+- x402 v2, `x402-foundation/x402` at `ad9a38fdd1800641d17fc73a947156471265fef2`; mapping in `wetwareorg/_study` PR #1 (`x402/NOTES.md`). Claim: envelopes, add-only extension rule, verify/settle split, reason codes, custom schemes. Boundary: helix moves no money.
 - CAIP-2, ChainAgnostic Standards. Claim: the ID regex in §0 and `Chain.network`.
-- EIP-721, Non-Fungible Token Standard. Claim: one token per chromosome, `ownerOf` and transfers. Implementation: `wetware-hq/bases` `src/Bases.sol`.
+- EIP-721, Non-Fungible Token Standard. Claim: one token per chromosome, `ownerOf` and transfers. Implementation: `wetwareorg/bases` `src/Bases.sol`.
 - RFC 8785, JSON Canonicalization Scheme. Claim: `cid` is stable across serialisers.
 - RFC 8032, Ed25519. Claim: agent keys and signatures.
 - RFC 6901, JSON Pointer. Claim: `pin.field`.
