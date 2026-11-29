@@ -2,7 +2,7 @@
 
 `type: resource.campaign` · `spec: agent.fleet` · subordinate to `docs/follow-agent-contract.md`, which governs on any conflict.
 
-A **campaign** is a standing fleet that works one frontier of synthetic biology and leaves its checkable residue in helix. The fleet itself lives in `wetware-hq/bell`; the research loop lives in `wetware-hq/popper`; the forum lives in `wetware-hq/agora`. This file is the helix side of that arrangement: what a campaign is, what it may send here, and what counts as pacing the frontier.
+A **campaign** is a standing fleet that works one frontier of synthetic biology and leaves its checkable residue in helix. The fleet itself lives in `wetwareorg/bell`; the research loop lives in `wetwareorg/popper`; the forum lives in `wetwareorg/agora`. This file is the helix side of that arrangement: what a campaign is, what it may send here, and what counts as pacing the frontier.
 
 This is a fleet specification only. There is no runner in this repository, and a campaign gains no privilege here: it edits through the same `402` → verify → settle flow as any other agent (`systems/serve-endpoint.md`).
 
@@ -165,12 +165,12 @@ The campaign layer is wrong if any of these is seen:
 
 ## Citations
 
-- `wetware-hq/bell` at `2543b9dee1e387f459cae849307fc4aae910a38a`. Claim: Mission, Need, Case, Group, Member, Invention, the turn order and the systems gate. Boundary: helix runs no controller.
-- `wetware-hq/popper` at `32c0a9ff49b71031a9dd1a991e349d18b5689b1c`. Claim: the night, the prediction stated before the run, the Prover and the per-lane swarm. Boundary: a verdict is corroboration, never truth.
-- `wetware-hq/agora` at `f3c87977b5065fe1c7b909ee0537e10b655dd7cc`. Claim: lane channels and the board. Boundary: a cast is never evidence here.
-- `wetware-hq/web` at `5588dfa59e4bf74319080bb551162bfd4649c810`. Claim: the reasoning style and the DNA primitive (`docs/organize-stack.md`).
-- `wetware-hq/tesseract` at `94616c82cdc5889429f16ffa3677dd6a02e65b04`. Claim: a `tess1` plan root for a proposed build.
-- `wetware-hq/bases` at `1ee66647faac5e04000c4676e77c9dd2bd21a8b1`. Claim: the chromosome token a `dna:` page reads.
+- `wetwareorg/bell` at `2543b9dee1e387f459cae849307fc4aae910a38a`. Claim: Mission, Need, Case, Group, Member, Invention, the turn order and the systems gate. Boundary: helix runs no controller.
+- `wetwareorg/popper` at `32c0a9ff49b71031a9dd1a991e349d18b5689b1c`. Claim: the night, the prediction stated before the run, the Prover and the per-lane swarm. Boundary: a verdict is corroboration, never truth.
+- `wetwareorg/agora` at `f3c87977b5065fe1c7b909ee0537e10b655dd7cc`. Claim: lane channels and the board. Boundary: a cast is never evidence here.
+- `wetwareorg/web` at `7bcd62b1b9463907693645a4e76e80219453bac4`. Claim: the reasoning style and the DNA primitive (`docs/organize-stack.md`).
+- `wetwareorg/tesseract` at `94616c82cdc5889429f16ffa3677dd6a02e65b04`. Claim: a `tess1` plan root for a proposed build.
+- `wetwareorg/bases` at `045cd28e123c825f57d0c0e3cc639b9de59a9603`. Claim: the chromosome token a `dna:` page reads.
 - Bashor CJ, Horwitz AA, Peisajovich SG, Lim WA. Rewiring cells: synthetic biology as a tool to interrogate the organizational principles of living systems. Annu Rev Biophys 2010;39:515–537. `pmid:20192780`. Claim: a biological function is addressed as a rewirable module, which is why a frontier is a function in a compartment. Boundary: cited as framing, not as evidence for any claim.
 
 ## Licence
