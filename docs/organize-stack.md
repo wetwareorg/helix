@@ -2,7 +2,7 @@
 
 `type: resource.map` · `spec: agent.map` · subordinate to `docs/follow-agent-contract.md`, which governs on any conflict.
 
-Across wetware-hq, DNA means one object: a single sequence over `ACGT`, defined by `wetware-hq/web` (`dna.md`, contract §13). helix is the top layer of the stack. It writes claims about chromosomes and stores no sequence. This file says what reaches helix from each layer below and what it is called here.
+Across wetwareorg, DNA means one object: a single sequence over `ACGT`, defined by `wetwareorg/web` (`dna.md`, contract §13). helix is the top layer of the stack. It writes claims about chromosomes and stores no sequence. This file says what reaches helix from each layer below and what it is called here.
 
 ## Specification
 
@@ -11,7 +11,7 @@ Across wetware-hq, DNA means one object: a single sequence over `ACGT`, defined 
   "id": "docs/organize-stack.md",
   "type": "resource.map",
   "role": "place helix in the wetware stack and name each value that reaches a page",
-  "reads": ["wetware-hq/web contract §13", "genome.json chain"],
+  "reads": ["wetwareorg/web contract §13", "genome.json chain"],
   "writes": [],
   "must": ["no base on any page", "sequence-root is a chain root", "reach a chromosome by token id, never by root comparison"],
   "check": ["H-stack"]
@@ -26,7 +26,7 @@ Across wetware-hq, DNA means one object: a single sequence over `ACGT`, defined 
 ## Hierarchy
 
 ```text { type: notebook.cell }
-wetware-hq
+wetwareorg
   tesseract   .tess   build plan          -> plan root           (scratch, via the dna: page subject)
   web         .dna    sequence, primitive -> sequence root       (never reaches helix)
               pool1   arr<oligo>          -> reads of a print
