@@ -37,7 +37,7 @@ binds(c)     = str(value)            == c.object.lit                       # lit
 strip_version("ENST00000275493.7") = "ENST00000275493"
 ```
 
-- A pin is not chosen freely. `source`, `url` and `field` are fixed by the claim's subject namespace and predicate, from the table below. `{ref}` is the subject reference, or the paper's PMID for paper rows, and must match its §0 reference pattern before it is substituted. Any other combination is `bad_source`.
+- A pin is not chosen freely. `source`, `url` and `field` are fixed by the claim's subject namespace and predicate, from the table below. `{ref}` is the subject reference, or the paper's PMID or Europe PMC preprint id for paper rows, and must match its §0 reference pattern before it is substituted. Any other combination is `bad_source`.
 - `release` matches `^[A-Za-z0-9 ._:-]{1,48}$`. Pins are never rendered.
 - Fetches use HTTPS, follow no redirects, send no credentials, and stop at 1 MB and 10 s.
 - `200` with a JSON body gives the value. `400`, `404` or `410`, an empty result list, or a missing pointer means absent: `unknown_locus` for the `label` pin of a page being created, `evidence_mismatch` for any other claim. Every other outcome (any `3xx`, other `4xx`, `429`, `5xx`, DNS, TLS or connect failure, timeout, oversized or non-JSON body) is `unavailable`.
@@ -47,7 +47,7 @@ strip_version("ENST00000275493.7") = "ENST00000275493"
 
 ## Pin table
 
-`source` is the subject namespace, except on the last row, where it is `pmid`.
+`source` is the subject namespace, except on the last row, where it is the paper's namespace (`pmid` or `ppr`).
 
 | Subject | Predicate | `url` | `field` |
 |---|---|---|---|
@@ -58,8 +58,9 @@ strip_version("ENST00000275493.7") = "ENST00000275493"
 | `pdb` | `label` | `https://data.rcsb.org/rest/v1/core/entry/{ref}` | `/struct/title` |
 | `chebi` | `label` | `https://www.ebi.ac.uk/chebi/backend/api/public/compound/{ref}/` | `/name` |
 | `pmid` | `label` | `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:{ref}%20AND%20SRC:MED&format=json&resultType=core` | `/resultList/result/0/title` |
+| `ppr` | `label` | `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:{ref}%20AND%20SRC:PPR&format=json&resultType=core` | `/resultList/result/0/title` |
 | `dna` | `label`, `length`, `sequence-root`, `printed` | `genome.json` `chain.rpc` (chain row) | `/tokenURI`, `/lengthOf`, `/rootOf`, `/Polymerized` |
-| any | `cites`, `supports`, `refutes`, `binds`, `part-of` | the `pmid` `url` above, with the paper's PMID | `/resultList/result/0/pmid` |
+| any | `cites`, `supports`, `refutes`, `binds`, `part-of` | the `pmid` or `ppr` `url` above, with the paper's reference | `/resultList/result/0/pmid` (`pmid`), `/resultList/result/0/id` (`ppr`) |
 
 The table is the allowlist. A verifier fetches nothing else, so a pin cannot point at a private address, a path on a shared host, or a site the editor controls.
 
@@ -94,8 +95,8 @@ value(pin)  = { "prints": str(prints), "receipt": lowercase_hex(receipt), "head"
 
 Papers have no JSON field that states a finding, so `binds` cannot be computed for paper rows.
 
-- For `cites`, the pinned PMID must equal the object, and a reader attests that the subject is discussed in the paper.
-- For `supports`, `refutes`, `binds` and `part-of`, the pinned PMID names the paper, and a reader attests that the paper says it.
+- For `cites`, the pinned paper must equal the object, and a reader attests that the subject is discussed in the paper.
+- For `supports`, `refutes`, `binds` and `part-of`, the pinned PMID or preprint id names the paper, and a reader attests that the paper says it.
 - In both cases the attestation is the bind (table below). A paper claim with no valid attestation is `evidence_mismatch`.
 
 ## Source ceilings
@@ -106,7 +107,7 @@ Papers have no JSON field that states a finding, so `binds` cannot be computed f
 | `Bases` contract state at a pinned block (chain row) | yes | `fulltext-claim-checked` (the chain is the record) |
 | Open-access paper (Europe PMC `isOpenAccess` = `Y`) | yes | `fulltext-claim-checked` |
 | Paywalled paper | yes | `abstract-read` |
-| Paper `label` (title from Europe PMC) | yes | `fulltext-claim-checked` (the title is the record) |
+| Paper or preprint `label` (title from Europe PMC) | yes | `fulltext-claim-checked` (the title is the record) |
 | Crossref, OpenAlex, Citoid | no | retraction gate and discovery only |
 | No pin (scratch only) | — | `unread` |
 | Wikipedia, Wikidata | no | discovery only: may suggest an ID or a PMID, never a pin |
@@ -134,17 +135,19 @@ Attestations sign `core(c)`, which leaves out `attest`, so a signature never has
 ## Retraction gate
 
 ```text { type: notebook.cell }
-gate(pmid) =
-  e := Europe PMC search EXT_ID:<pmid> AND SRC:MED (resultType=core, format=json)
+gate(paper) =                                               # pmid:<n> or ppr:PPR<n>
+  e := Europe PMC search EXT_ID:<ref> AND SRC:MED|PPR (resultType=core, format=json)
   flags :=
     "Retracted Publication" in e.pubTypeList.pubType
-    GET https://api.openalex.org/works/pmid:<pmid>           .is_retracted == true
+    GET https://api.openalex.org/works/pmid:<pmid>           .is_retracted == true   # pmid
+    GET https://api.openalex.org/works/doi:<urlencode(e.doi)> .is_retracted == true  # ppr
     GET https://api.crossref.org/works/<urlencode(e.doi)>    any .message.updated-by[].type == "retraction"
   e.doi must match ^10\.[0-9]{4,9}/[-._;()/:A-Za-z0-9]+$, or Crossref counts as unavailable
   a 404 from OpenAlex or Crossref means that source has no record and raises no flag
   any flag                     -> retracted
   any source unavailable       -> unavailable   # not a pass
   e has no doi                 -> Crossref is skipped; the other two decide
+                                  (for a ppr, OpenAlex is skipped too and Europe PMC decides)
   otherwise                    -> clear
 ```
 

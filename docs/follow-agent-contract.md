@@ -67,6 +67,7 @@ cid := ^cid:[0-9a-f]{64}$                     # a claim reference, never a page 
 | `pdb` | structure | `^[1-9][A-Z0-9]{3}$` | `pdb:1M17` | wwPDB |
 | `chebi` | small molecule | `^[1-9][0-9]*$` | `chebi:15377` | ChEBI |
 | `pmid` | paper | `^[1-9][0-9]*$` | `pmid:4913914` | PubMed / Europe PMC |
+| `ppr` | preprint (bioRxiv, medRxiv and other servers Europe PMC indexes) | `^PPR[1-9][0-9]*$` | `ppr:PPR1336032` | Europe PMC |
 | `dna` | synthetic chromosome, one `Bases` ERC-721 token | `^[0-9a-f]{32}$` (the 128-bit token id) | `dna:2407f4cf57fef567cfc6672450d7c108` | `genome.json` `chain` (`wetwareorg/bases`) |
 | `rna`, `aas` | unnamed sequence | reserved | — | none yet |
 
@@ -76,7 +77,7 @@ cid := ^cid:[0-9a-f]{64}$                     # a claim reference, never a page 
 - `plan` is scratch only: a `tess1` plan root, machine and part count an agent proposes as the way to build the committed sequence (`wetwareorg/tesseract` contract §9). It is a hypothesis, so it renders under Hypotheses, never as a fact, and it never becomes a `printed` receipt: a print's read-back is what can agree with it. A plan's target root is the unsalted `sha256` of the sequence, while `sequence-root` is the `Bases` commitment `sha256(salt ‖ bases)`, so the two cannot be compared — the claim binds by subject, and `length` is what a reader without the salt checks against the plan's part spans.
 - On a `dna:` page, `sequence-root` and `length` are fixed at mint, and no `dna:` claim is superseded. A reader queries mutable token state directly from the chain.
 - `rna:` and `aas:` are reserved for sequence-addressed pages. The prototype does not create them, because it has no canonical sequence form or authority to resolve against.
-- A DOI is reached through its `pmid:` (`skills/resolve-locus.md`), never used as an ID.
+- A DOI is reached through its `pmid:`, or its `ppr:` while a preprint has no published version (`skills/resolve-locus.md`), never used as an ID.
 - Versions (`ENST00000275493.7`, UniProt `entryVersion 302`) live in the pin, because `.` is outside the ID alphabet.
 - One thing has one ID. Cross-references are `same-as` claims, not aliases.
 
@@ -149,7 +150,7 @@ Two claims that differ only in attestations have the same `cid`, so the second i
 | `printed` | `lit` | template only; `dna:` subject only; print number and receipt, `^[1-9][0-9]*:[0-9a-f]{64}$` |
 | `plan` | `lit` | scratch only; `dna:` subject only; `^tess1:[0-9a-f]{64} [a-z0-9][a-z0-9-]{1,30} [1-9][0-9]{0,5}$` — plan root, machine id, parts |
 | `same-as`, `transcribed-to`, `translated-to`, `part-of`, `binds` | `id` | §0 |
-| `cites` | `id` | `pmid:` only |
+| `cites` | `id` | `pmid:` or `ppr:` only |
 | `supports`, `refutes` | `cid` | template only; the target is already in the locus or earlier in the same `append`; pin is a paper with an attestation (`docs/pin-references.md`) |
 
 A gene-to-protein path is `transcribed-to` from gene to transcript, then `translated-to` from transcript to protein; there is no shortcut predicate.
@@ -249,7 +250,7 @@ Endpoint, verifier, sealer, reader and oracle keys are listed in `genome.json` `
 | H4 | Every locus `root` equals the §3 fold over its claims, in order, and no locus repeats a `cid`. |
 | H5 | Between two sealed versions the old claim list is a prefix of the new one. |
 | H6 | `read` is within the source ceiling, or is `second-read` / `human-oracle` with the attestations `docs/pin-references.md` requires. |
-| H7 | A `pmid:` template claim has passed the three-source retraction gate. |
+| H7 | A `pmid:` or `ppr:` template claim has passed the three-source retraction gate. |
 | H8 | No claim has a field outside §1, and every locus has a template `label`. |
 | H9 | Every receipt has editor, verifier and sealer keys, and the three are pairwise distinct. |
 | H10 | Graph sections are reciprocal across files. |

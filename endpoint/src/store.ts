@@ -5,7 +5,7 @@ import { DurableObject } from "cloudflare:workers";
 import { buildIndex } from "./lib/og";
 import { GENOME_SEED } from "./generated/static";
 import {
-  cid, foldRoot, rootEmpty, type Chain, type Claim, type Genome, type Locus, type Receipt, type Roles,
+  cid, foldRoot, isExpired, rootEmpty, type Chain, type Claim, type Genome, type Locus, type Receipt, type Roles,
 } from "./lib/model";
 
 export type SettleInput = {
@@ -116,7 +116,7 @@ export class Store extends DurableObject {
       "offer:" + nonce,
     );
     if (!row) return null;
-    if (Date.parse(row.expires) < Date.now()) {
+    if (isExpired(row.expires)) {
       await this.ctx.storage.delete("offer:" + nonce);
       return null;
     }
@@ -137,6 +137,15 @@ export class Store extends DurableObject {
    * Signatures, roles and key separation are checked by the sealer before this call.
    */
   async settle(input: SettleInput): Promise<SettleOutcome> {
+    // Hashing awaits between the reads and the put; chain settles so two edits never interleave.
+    const run = this.settling.then(() => this.settleOnce(input));
+    this.settling = run.catch(() => undefined);
+    return run;
+  }
+
+  private settling: Promise<unknown> = Promise.resolve();
+
+  private async settleOnce(input: SettleInput): Promise<SettleOutcome> {
     await this.init();
     const receiptKey = "receipt:" + input.editor + ":" + input.key;
     const stored = await this.ctx.storage.get<{
@@ -151,7 +160,7 @@ export class Store extends DurableObject {
       return { state: "fail", code: "replay" };
     }
     if (await this.ctx.storage.get("spent:" + input.nonce)) return { state: "fail", code: "expired" };
-    if (Date.parse(input.expires) < Date.now()) return { state: "fail", code: "expired" };
+    if (isExpired(input.expires)) return { state: "fail", code: "expired" };
 
     const locus: Locus = (await this.locus(input.id)) ?? { claims: [], root: await rootEmpty() };
     if (input.parent !== locus.root) return { state: "fail", code: "stale_parent" };

@@ -9,10 +9,21 @@ import {
 
 export const PAPER_PREDICATES = ["cites", "supports", "refutes", "binds", "part-of"];
 
-const EUROPEPMC = (pmid: string) =>
+/** Papers: PubMed records (`pmid:`) and Europe PMC preprints from bioRxiv, medRxiv and others (`ppr:`). */
+export const PAPER_NAMESPACES = ["pmid", "ppr"];
+
+const SRC: Record<string, string> = { pmid: "MED", ppr: "PPR" };
+const PAPER_FIELD: Record<string, string> = { pmid: "/resultList/result/0/pmid", ppr: "/resultList/result/0/id" };
+
+const EUROPEPMC = (ref: string, src = "MED") =>
   "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:" +
-  pmid +
-  "%20AND%20SRC:MED&format=json&resultType=core";
+  ref +
+  `%20AND%20SRC:${src}&format=json&resultType=core`;
+
+const paperUrl = (paper: string) => {
+  const [ns, ref] = splitId(paper);
+  return EUROPEPMC(ref, SRC[ns]);
+};
 
 type Row = { url: (ref: string) => string; field: string };
 
@@ -54,13 +65,16 @@ const TABLE: Record<string, Record<string, Row>> = {
     },
   },
   pmid: {
-    label: { url: EUROPEPMC, field: "/resultList/result/0/title" },
+    label: { url: (r) => EUROPEPMC(r, "MED"), field: "/resultList/result/0/title" },
+  },
+  ppr: {
+    label: { url: (r) => EUROPEPMC(r, "PPR"), field: "/resultList/result/0/title" },
   },
 };
 
 export type PinTarget =
   | { kind: "record"; url: string; field: string }
-  | { kind: "paper"; url: string; field: string; pmid: string }
+  | { kind: "paper"; url: string; field: string; paper: string; ref: string }
   | { kind: "chain" };
 
 /** The pin a claim must carry, or null when the claim's pin is not a table entry. */
@@ -68,9 +82,12 @@ export function pinTarget(c: Claim): PinTarget | null {
   const [ns, ref] = splitId(c.subject);
   if (ns === "dna") return { kind: "chain" };
   if (PAPER_PREDICATES.includes(c.predicate)) {
-    const m = /EXT_ID:([1-9][0-9]*)%20AND%20SRC:MED/.exec(c.pin?.url ?? "");
+    const m = /EXT_ID:([1-9][0-9]*%20AND%20SRC:MED|PPR[1-9][0-9]*%20AND%20SRC:PPR)&/.exec(c.pin?.url ?? "");
     if (!m) return null;
-    return { kind: "paper", url: EUROPEPMC(m[1]), field: "/resultList/result/0/pmid", pmid: m[1] };
+    const ref = m[1].split("%20")[0];
+    const ns = ref.startsWith("PPR") ? "ppr" : "pmid";
+    const paper = `${ns}:${ref}`;
+    return { kind: "paper", url: paperUrl(paper), field: PAPER_FIELD[ns], paper, ref };
   }
   const row = TABLE[ns]?.[c.predicate];
   if (!row) return null;
@@ -82,7 +99,7 @@ export function badSource(c: Claim): boolean {
   const target = pinTarget(c);
   if (!target || target.kind === "chain") return true;
   const pin = c.pin!;
-  const wantSource = target.kind === "paper" ? "pmid" : namespaceOf(c.subject);
+  const wantSource = target.kind === "paper" ? namespaceOf(target.paper) : namespaceOf(c.subject);
   return pin.source !== wantSource || pin.url !== target.url || pin.field !== target.field;
 }
 
@@ -106,7 +123,12 @@ export async function fetchJson(url: string): Promise<Fetched> {
   }
   if (res.status === 400 || res.status === 404 || res.status === 410) return { state: "absent" };
   if (res.status !== 200) return { state: "unavailable" };
-  const text = await readCapped(res);
+  let text: string | null;
+  try {
+    text = await readCapped(res);
+  } catch {
+    return { state: "unavailable" };
+  }
   if (text === null) return { state: "unavailable" };
   try {
     return { state: "ok", body: JSON.parse(text) as Json };
@@ -188,7 +210,7 @@ export type Evidence = {
 
 /** Source ceilings. Papers depend on Europe PMC isOpenAccess. */
 export function ceilingOf(c: Claim, paperBody: Json | null): number {
-  if (namespaceOf(c.subject) === "pmid" && c.predicate === "label") return CHECKED;
+  if (PAPER_NAMESPACES.includes(namespaceOf(c.subject)) && c.predicate === "label") return CHECKED;
   if (PAPER_PREDICATES.includes(c.predicate)) {
     const open = pointer(paperBody ?? null, "/resultList/result/0/isOpenAccess");
     return open === "Y" ? CHECKED : readRank("abstract-read");
@@ -230,9 +252,12 @@ export async function attestationError(
 
 export type Get = (url: string) => Promise<Fetched | "too_many">;
 
-/** The three-source retraction gate; `get` counts and caches the edit's fetches. */
-export async function gate(pmid: string, get: Get): Promise<"clear" | "retracted" | "unavailable" | "too_large"> {
-  const e = await get(EUROPEPMC(pmid));
+const DOI = /^10\.[0-9]{4,9}\/[-._;()/:A-Za-z0-9]+$/;
+
+/** The three-source retraction gate for a `pmid:` or `ppr:` paper; `get` counts and caches the edit's fetches. */
+export async function gate(paper: string, get: Get): Promise<"clear" | "retracted" | "unavailable" | "too_large"> {
+  const [ns, ref] = splitId(paper);
+  const e = await get(paperUrl(paper));
   if (e === "too_many") return "too_large";
   if (e.state === "unavailable") return "unavailable";
   if (e.state === "absent") return "unavailable";
@@ -242,15 +267,19 @@ export async function gate(pmid: string, get: Get): Promise<"clear" | "retracted
   const types = Array.isArray(pubTypes) ? pubTypes : pubTypes === undefined ? [] : [pubTypes];
   if (types.some((t) => t === "Retracted Publication")) return "retracted";
 
-  const openalex = await get(`https://api.openalex.org/works/pmid:${pmid}`);
-  if (openalex === "too_many") return "too_large";
-  if (openalex.state === "unavailable") return "unavailable";
-  if (openalex.state === "ok" && pointer(openalex.body, "/is_retracted") === true) return "retracted";
-
   const doi = pointer(result, "/doi");
-  if (typeof doi !== "string" || !/^10\.[0-9]{4,9}\/[-._;()/:A-Za-z0-9]+$/.test(doi)) {
-    return typeof doi === "string" ? "unavailable" : "clear";
+  const doiOk = typeof doi === "string" && DOI.test(doi);
+  // A preprint has no PMID, so OpenAlex is asked by DOI; with no DOI, Europe PMC decides alone.
+  const openalexUrl = ns === "pmid" ? `https://api.openalex.org/works/pmid:${ref}`
+    : doiOk ? `https://api.openalex.org/works/doi:${encodeURIComponent(doi)}` : null;
+  if (openalexUrl) {
+    const openalex = await get(openalexUrl);
+    if (openalex === "too_many") return "too_large";
+    if (openalex.state === "unavailable") return "unavailable";
+    if (openalex.state === "ok" && pointer(openalex.body, "/is_retracted") === true) return "retracted";
   }
+
+  if (!doiOk) return typeof doi === "string" ? "unavailable" : "clear";
   const crossref = await get(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
   if (crossref === "too_many") return "too_large";
   if (crossref.state === "unavailable") return "unavailable";

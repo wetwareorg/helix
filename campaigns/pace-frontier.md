@@ -50,7 +50,7 @@ Pmid         = ^pmid:[1-9][0-9]*$
 
 The exemplar is one published construct that already does the function in that compartment: a programmable receptor at the membrane, a molecular recorder in the nucleus, a typable transporter through the Golgi. It is a `pmid:` page here, so the first act of a campaign is to create or read that page, and the frontier is thereby checkable: a campaign whose exemplar is unresolvable at its authority is refused with `off_frontier` before any lane starts.
 
-A preprint reached by DOI is resolved to its `pmid:` through `skills/resolve-locus.md`: Europe PMC answers a preprint record with a `Preprint of` correction naming the published PMID, and that PMID is the exemplar. A preprint with no published version yet cannot be an exemplar, because helix has no `doi:` namespace (contract §0). The exemplar also passes the retraction gate before any lane starts, like any other `pmid:` claim; a `correction` on the paper is not a retraction.
+A preprint reached by DOI is resolved to its `pmid:` through `skills/resolve-locus.md`: Europe PMC answers a preprint record with a `Preprint of` correction naming the published PMID, and that PMID is the exemplar. A preprint with no published version yet is its `ppr:` (contract §0); it can be read and cited, and its paper rows pass the same retraction gate. The exemplar also passes the retraction gate before any lane starts, like any other `pmid:` claim; a `correction` on the paper is not a retraction.
 
 ## Fleet
 

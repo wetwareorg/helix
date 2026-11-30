@@ -2,7 +2,7 @@
 // Every state check that can change after /verify is repeated inside the store's lock.
 import { importSecret, signObject, verifyRaw } from "./lib/crypto";
 import { digest } from "./lib/crypto";
-import { foldRoot, rnaShapeOk, type Receipt } from "./lib/model";
+import { foldRoot, isExpired, rnaShapeOk, type Receipt } from "./lib/model";
 import { store, type SettleOutcome, type Store } from "./store";
 import {
   NETWORK, helixSignatureOk, offerDigest, readBody, rnaDigest,
@@ -82,7 +82,7 @@ export default {
     const offerOk =
       roles.endpoint.includes(info.endpoint) &&
       (await verifyRaw(info.endpoint, offerSig, await digest(offerBody as unknown as Json)));
-    if (!offerOk || Date.parse(rna.expires) < Date.now()) return json(fail("expired", editor));
+    if (!offerOk || isExpired(rna.expires)) return json(fail("expired", editor));
 
     // The root is computable from parent and append alone (contract §3), so the receipt is
     // signed before the store call and written in the same put as the append.

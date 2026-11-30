@@ -41,7 +41,7 @@ resolve : Name -> Id | unresolved | unavailable | bad_id
   1  matches §0 id and its namespace pattern     -> Id               # no lookup
      matches §0 id shape only (e.g. pdb:1m17)   -> bad_id           # one spelling per object
   2  ^(PMID:?\s?)?[1-9][0-9]{0,8}$             -> pmid:<n>
-  3  ^10\.[0-9]{4,9}/\S+$  (DOI)                 -> Europe PMC DOI lookup -> pmid:<n>
+  3  ^10\.[0-9]{4,9}/\S+$  (DOI)                 -> Europe PMC DOI lookup -> pmid:<n>, else ppr:PPR<n>
   4  ^ENS[GT][0-9]{11}(\.[0-9]+)?$               -> ensembl:<stable id, version dropped>
   5  UniProt pattern                            -> UniProt and HGNC lookups   # see below
   6  ^[1-9][A-Za-z0-9]{3}$  (PDB code)           -> pdb:<code, uppercase>

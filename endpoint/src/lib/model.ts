@@ -26,6 +26,7 @@ export const NAMESPACES: Record<string, RegExp> = {
   pdb: /^[1-9][A-Z0-9]{3}$/,
   chebi: /^[1-9][0-9]*$/,
   pmid: /^[1-9][0-9]*$/,
+  ppr: /^PPR[1-9][0-9]*$/,
   dna: /^[0-9a-f]{32}$/,
 };
 
@@ -92,7 +93,7 @@ type Rule = {
   strand?: "template" | "scratch";
   dnaOnly?: boolean;
   lit?: RegExp;
-  idNamespace?: string;
+  idNamespaces?: string[];
 };
 
 export const PREDICATES: Record<string, Rule> = {
@@ -110,7 +111,7 @@ export const PREDICATES: Record<string, Rule> = {
   "translated-to": { kind: "id" },
   "part-of": { kind: "id" },
   binds: { kind: "id" },
-  cites: { kind: "id", idNamespace: "pmid" },
+  cites: { kind: "id", idNamespaces: ["pmid", "ppr"] },
   supports: { kind: "cid", strand: "template" },
   refutes: { kind: "cid", strand: "template" },
 };
@@ -183,7 +184,7 @@ export function predicateError(c: Claim): Code | null {
   if (rule.dnaOnly && namespaceOf(c.subject) !== "dna") return "bad_predicate";
   if (rule.kind === "id") {
     if (!("id" in c.object) || !isId(c.object.id)) return "bad_id";
-    if (rule.idNamespace && namespaceOf(c.object.id) !== rule.idNamespace) return "bad_predicate";
+    if (rule.idNamespaces && !rule.idNamespaces.includes(namespaceOf(c.object.id))) return "bad_predicate";
     return null;
   }
   if (rule.kind === "cid") {
@@ -233,6 +234,12 @@ export function jcsBytes(x: Json): Uint8Array {
 }
 
 export const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+/** An unparseable time (e.g. month 99) counts as expired, never as forever. */
+export function isExpired(iso: string, now = Date.now()): boolean {
+  const t = Date.parse(iso);
+  return !Number.isFinite(t) || t < now;
+}
 
 /** §1 RNA shape. */
 export function rnaShapeOk(rna: unknown): rna is Rna {

@@ -61,7 +61,7 @@ order,check,code
 16,pinned claims: digest(pin) equals pin.digest,hash_drift
 17,"pinned claims. Record rows: binds(claim) holds. Paper rows: the pinned PMID is right (equals the object for cites) and the binding attestation in docs/pin-references.md is valid",evidence_mismatch
 18,"read within the source ceiling, or second-read / human-oracle; attestations valid and meet the table in docs/pin-references.md",read_ceiling
-19,every pmid pinned or cited by a template claim passes the three-source gate,retracted
+19,every pmid or ppr pinned or cited by a template claim passes the three-source gate,retracted
 ```
 
 - Steps 0 and 0a need no parsing beyond the signature header and sizes, so oversized or unsigned requests are refused before any hashing or network call.

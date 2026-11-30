@@ -34,7 +34,7 @@ const STATUS: Record<string, number> = {
 
 const TAGS: Record<string, string> = {
   hgnc: "gene", uniprot: "protein", pdb: "structure", chebi: "molecule",
-  pmid: "paper", dna: "chromosome",
+  pmid: "paper", ppr: "preprint", dna: "chromosome",
 };
 
 const handler = {
@@ -89,7 +89,9 @@ async function post(id: string, env: Env, request: Request, url: URL): Promise<R
   // The edit travels in the PAYMENT-SIGNATURE header; the body is never read.
   const header = request.headers.get("PAYMENT-SIGNATURE");
   const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared + (header?.length ?? 0) > MAX_BODY) return error("too_large", id, 413);
+  if (!Number.isFinite(declared) || declared < 0 || declared + (header?.length ?? 0) > MAX_BODY) {
+    return error("too_large", id, 413);
+  }
 
   if (!header) return offerResponse(id, env, url);
 
@@ -139,6 +141,9 @@ async function post(id: string, env: Env, request: Request, url: URL): Promise<R
     | SettleResponse
     | null;
   if (!sr) return refusal("unavailable", id, env, url);
+  if ("code" in (sr as unknown as Record<string, unknown>)) {
+    return refusal((sr as unknown as { code: Code }).code, id, env, url);
+  }
   if (!sr.success) return refusal((sr.errorReason ?? "bad_envelope") as Code, id, env, url);
 
   return pageResponse(id, env, sr as unknown as Record<string, unknown>, wantsJson(request));
