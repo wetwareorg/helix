@@ -74,6 +74,8 @@ describe("retraction gate for preprints", () => {
 
   it("flags a retraction from any source", async () => {
     expect((await run("Retracted Publication", false)).verdict).toBe("retracted");
+    expect((await run("Preprint-withdrawal", false)).verdict).toBe("retracted");
+    expect((await run("Preprint-removal", false)).verdict).toBe("retracted");
     expect((await run("Preprint", true)).verdict).toBe("retracted");
   });
 

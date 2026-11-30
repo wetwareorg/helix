@@ -138,7 +138,7 @@ Attestations sign `core(c)`, which leaves out `attest`, so a signature never has
 gate(paper) =                                               # pmid:<n> or ppr:PPR<n>
   e := Europe PMC search EXT_ID:<ref> AND SRC:MED|PPR (resultType=core, format=json)
   flags :=
-    "Retracted Publication" in e.pubTypeList.pubType
+    "Retracted Publication", "Preprint-withdrawal" or "Preprint-removal" in e.pubTypeList.pubType
     GET https://api.openalex.org/works/pmid:<pmid>           .is_retracted == true   # pmid
     GET https://api.openalex.org/works/doi:<urlencode(e.doi)> .is_retracted == true  # ppr
     GET https://api.crossref.org/works/<urlencode(e.doi)>    any .message.updated-by[].type == "retraction"
