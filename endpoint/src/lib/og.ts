@@ -42,7 +42,7 @@ async function pageNode(id: string, claims: Claim[], root: string, updated: stri
 }
 
 /** Rebuild the index. `updated` is the YYYY-MM-DD the genome last changed. */
-export async function buildIndex(genome: Genome, updated: string): Promise<string> {
+export async function buildIndex(genome: Genome, updated: string, next?: string): Promise<string> {
   const ids = Object.keys(genome.loci);
   const indexRows = await Promise.all(
     ids.map(async (id) => {
@@ -59,6 +59,7 @@ export async function buildIndex(genome: Genome, updated: string): Promise<strin
     "::meta",
     ...OG.meta,
     `updated: ${updated}`,
+    ...(next ? [`next: ${next}`] : []),
     "checksum: sha256:__CHECKSUM__",
     "::end",
     "",

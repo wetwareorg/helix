@@ -54,7 +54,7 @@ const handler = {
     }
     if (path === "/index") {
       if (request.method !== "GET") return error("bad_envelope", null, 400);
-      const body = await store(env as never).index();
+      const body = await store(env as never).index(url.searchParams.get("after"));
       return new Response(body, {
         headers: { "content-type": "text/plain; charset=utf-8", "Helix-Content": "data" },
       });
