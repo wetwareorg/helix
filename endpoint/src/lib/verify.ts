@@ -4,11 +4,11 @@ import { jcs, type Json } from "./jcs";
 import { verifyRaw } from "./crypto";
 import { digest } from "./crypto";
 import {
-  CHECKED, claimShapeError, cid, isId, namespaceOf, predicateError, readRank, rnaShapeOk,
+  CHECKED, claimShapeError, cid, isExpired, isId, namespaceOf, predicateError, readRank, rnaShapeOk,
   rootEmpty, splitId, type Chain, type Claim, type Code, type Locus, type Roles,
 } from "./model";
 import {
-  PAPER_PREDICATES, badSource, binds, ceilingOf, fetchJson, gate, pinDigest, pointer, pinTarget,
+  PAPER_NAMESPACES, PAPER_PREDICATES, badSource, binds, ceilingOf, fetchJson, gate, pinDigest, pointer, pinTarget,
   attestationError, type Fetched,
 } from "./pins";
 import type { Offer, PaymentPayload } from "./x402";
@@ -84,7 +84,7 @@ export async function checkEdit(input: CheckInput): Promise<Code | null> {
     return "expired";
   }
   if (info.id !== rna.id) return "expired";
-  if (Date.parse(rna.expires) < Date.now()) return "expired";
+  if (isExpired(rna.expires)) return "expired";
 
   // 4. echo
   const echoed = (payload.extensions as Record<string, { info?: Json }> | undefined)?.["helix-page"]?.info;
@@ -175,9 +175,9 @@ export async function checkEdit(input: CheckInput): Promise<Code | null> {
     if (!target || target.kind === "chain") return "bad_source";
     if (target.kind === "paper") {
       if (c.predicate === "cites" && "id" in c.object) {
-        if (splitId(c.object.id)[1] !== target.pmid) return "evidence_mismatch";
+        if (c.object.id !== target.paper) return "evidence_mismatch";
       }
-      if (String(value) !== target.pmid) return "evidence_mismatch";
+      if (String(value) !== target.ref) return "evidence_mismatch";
       if (await attestationError(c, rna.editor, roles, true)) return "evidence_mismatch";
     } else if (!binds(c, value)) {
       return "evidence_mismatch";
@@ -201,15 +201,16 @@ export async function checkEdit(input: CheckInput): Promise<Code | null> {
   }
 
   // 19. the retraction gate, for every paper a template claim pins or cites
-  const pmids = new Set<string>();
+  const papers = new Set<string>();
+  const isPaper = (id: string) => PAPER_NAMESPACES.includes(namespaceOf(id));
   for (const c of templates) {
-    if (namespaceOf(c.subject) === "pmid") pmids.add(splitId(c.subject)[1]);
-    if ("id" in c.object && namespaceOf(c.object.id) === "pmid") pmids.add(splitId(c.object.id)[1]);
+    if (isPaper(c.subject)) papers.add(c.subject);
+    if ("id" in c.object && isPaper(c.object.id)) papers.add(c.object.id);
     const target = pinTarget(c);
-    if (target?.kind === "paper") pmids.add(target.pmid);
+    if (target?.kind === "paper") papers.add(target.paper);
   }
-  for (const pmid of pmids) {
-    const verdict = await gate(pmid, (u) => fetcher.get(u));
+  for (const paper of papers) {
+    const verdict = await gate(paper, (u) => fetcher.get(u));
     if (verdict !== "clear") return verdict;
   }
 
