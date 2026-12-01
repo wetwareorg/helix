@@ -7,3 +7,4 @@ description = "SP1 RV32IM Critic guest wrapper for join-semilattice::DAH (%og-da
 
 [dependencies]
 dah-core = { path = "../core" }
+serde_json = "1"

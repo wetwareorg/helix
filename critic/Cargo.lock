@@ -49,6 +49,7 @@ name = "dah-guest"
 version = "0.1.0"
 dependencies = [
  "dah-core",
+ "serde_json",
 ]
 
 [[package]]
