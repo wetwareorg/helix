@@ -96,14 +96,15 @@ export class Store extends DurableObject {
     const ids = after === null || at > 0 ? legacy.slice(at, at + limit + 1) : [];
     if (ids.length <= limit) {
       const startAfter = after !== null && at === 0 ? "idx:" + after : undefined;
-      const rows = await this.ctx.storage.list({ prefix: "idx:", startAfter, limit: limit + 1 - ids.length });
+      const rest = limit + 1 - ids.length;
+      const rows = await this.ctx.storage.list({ prefix: "idx:", startAfter, ...(Number.isFinite(rest) ? { limit: rest } : {}) });
       for (const k of rows.keys()) ids.push(k.slice("idx:".length));
     }
     return { ids: ids.slice(0, limit), more: ids.length > limit };
   }
 
   async genome(): Promise<Genome> {
-    return this.genomeOf((await this.pageIds(null, Number.MAX_SAFE_INTEGER)).ids);
+    return this.genomeOf((await this.pageIds(null, Infinity)).ids);
   }
 
   private async genomeOf(ids: string[]): Promise<Genome> {
