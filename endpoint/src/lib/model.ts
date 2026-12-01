@@ -8,7 +8,9 @@ export type Code =
   | "bad_envelope" | "expired" | "bad_id" | "unknown_locus" | "replay" | "stale_parent"
   | "overwrite" | "empty" | "no_label" | "duplicate" | "bad_predicate" | "reverse_flow"
   | "bad_claim" | "too_large" | "bad_source" | "unsafe" | "unpinned" | "hash_drift"
-  | "evidence_mismatch" | "read_ceiling" | "retracted" | "self_verify" | "no_role" | "unavailable";
+  | "evidence_mismatch" | "read_ceiling" | "retracted" | "self_verify" | "no_role" | "unavailable"
+  | "rank_violation" | "empty_sources" | "empty_targets" | "unknown_vertex" | "unsorted_or_dup"
+  | "bad_version" | "root_mismatch" | "invalid_vkey" | "invalid_proof";
 
 export const READS = [
   "unread", "metadata-only", "abstract-read", "fulltext-claim-checked", "second-read", "human-oracle",
@@ -71,7 +73,7 @@ export type Receipt = {
   rna: string; id: string; root: string; editor: string; verifier: string; sealer: string; at: string;
 };
 export type Genome = {
-  helix: 1;
+  helix: 2;
   roles: Roles;
   chain: Chain;
   loci: Record<string, Locus>;

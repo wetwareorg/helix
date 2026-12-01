@@ -41,12 +41,12 @@ export type SettleResponse = {
   success: boolean;
   errorReason?: string;
   transaction: string;
-  network: "helix:1";
+  network: "helix:2";
   payer: string;
   extensions?: Json;
 };
 
-export const NETWORK = "helix:1";
+export const NETWORK = "helix:2";
 
 export function b64json(x: Json): string {
   const bytes = new TextEncoder().encode(JSON.stringify(x));

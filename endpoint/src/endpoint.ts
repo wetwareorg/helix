@@ -59,6 +59,13 @@ const handler = {
         headers: { "content-type": "text/plain; charset=utf-8", "Helix-Content": "data" },
       });
     }
+    if (path === "/dah") {
+      if (request.method !== "GET") return error("bad_envelope", null, 405);
+      const summary = await store(env as never).dahSummary();
+      return new Response(JSON.stringify(summary), {
+        headers: { "content-type": "application/json", "Helix-Content": "data" },
+      });
+    }
 
     if (!path.startsWith("/wiki/")) return error("bad_id", null, 400);
     const id = path.slice("/wiki/".length);

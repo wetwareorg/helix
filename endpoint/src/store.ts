@@ -7,6 +7,10 @@ import { GENOME_SEED } from "./generated/static";
 import {
   cid, foldRoot, isExpired, rootEmpty, type Chain, type Claim, type Genome, type Locus, type Receipt, type Roles,
 } from "./lib/model";
+import {
+  buildDah, claimsToDah, dahRoot, emptyDah, encodeOx, joinDah, lociToDah, maxRank, verifyCriticReceipt,
+  type CriticReceipt, type DahDelta, type DahState,
+} from "./lib/dah";
 
 export type SettleInput = {
   id: string;
@@ -35,7 +39,7 @@ export class Store extends DurableObject {
     if (await this.ctx.storage.get("helix")) return;
     // One put is atomic, so a store is either fully seeded or not seeded at all.
     const seed: Record<string, unknown> = {
-      helix: 1,
+      helix: 2,
       roles: GENOME_SEED.roles,
       chain: GENOME_SEED.chain,
       ids: Object.keys(GENOME_SEED.loci),
@@ -43,6 +47,26 @@ export class Store extends DurableObject {
     };
     for (const [id, locus] of Object.entries(GENOME_SEED.loci)) seed["locus:" + id] = locus;
     await this.ctx.storage.put(seed);
+    await this.putDahDelta(await lociToDah(GENOME_SEED.loci));
+    await this.ctx.storage.put("dah:seeded", true);
+  }
+
+  private async putDahDelta(delta: DahState): Promise<void> {
+    const entries: [string, unknown][] = [
+      ...Object.entries(delta.vertices).map(([vid, rank]): [string, number] => ["dah:v:" + vid, rank]),
+      ...delta.edges.map((eid): [string, number] => ["dah:e:" + eid, 1]),
+    ];
+    for (let i = 0; i < entries.length; i += 128) {
+      await this.ctx.storage.put(Object.fromEntries(entries.slice(i, i + 128)));
+    }
+  }
+
+  private async ensureDahSeeded(): Promise<void> {
+    await this.init();
+    if (await this.ctx.storage.get<boolean>("dah:seeded")) return;
+    const g = await this.genome();
+    await this.putDahDelta(await lociToDah(g.loci));
+    await this.ctx.storage.put("dah:seeded", true);
   }
 
   async roles(): Promise<Roles> {
@@ -69,7 +93,7 @@ export class Store extends DurableObject {
       if (locus) loci[id] = locus;
     }
     return {
-      helix: 1,
+      helix: 2,
       roles: await this.roles(),
       chain: await this.chain(),
       loci,
@@ -187,6 +211,8 @@ export class Store extends DurableObject {
     const ids = (await this.ctx.storage.get<string[]>("ids")) ?? [];
     if (!ids.includes(input.id)) ids.push(input.id);
 
+    const dahDelta = await claimsToDah(input.append);
+
     await this.ctx.storage.put({
       ["locus:" + input.id]: next,
       ids,
@@ -194,9 +220,56 @@ export class Store extends DurableObject {
       [receiptKey]: { rna: input.rnaDigest, receipt, response: input.response },
       ["spent:" + input.nonce]: input.expires,
     });
+    await this.putDahDelta(dahDelta);
     await this.ctx.storage.delete("offer:" + input.nonce);
     await this.sweepAt(Date.parse(input.expires));
     return { state: "sealed", receipt, response: input.response };
+  }
+
+  async dahState(): Promise<DahState> {
+    await this.ensureDahSeeded();
+    const vertices: Record<string, number> = {};
+    for (const [k, rank] of await this.ctx.storage.list<number>({ prefix: "dah:v:" })) {
+      vertices[k.slice("dah:v:".length)] = rank;
+    }
+    const edges: string[] = [];
+    for (const [k] of await this.ctx.storage.list<number>({ prefix: "dah:e:" })) {
+      edges.push(k.slice("dah:e:".length));
+    }
+    return { vertices, edges: edges.sort() };
+  }
+
+  async dahSummary(): Promise<{ helix: 2; root: string; vertices: number; edges: number; max_rank: number }> {
+    const state = await this.dahState();
+    return {
+      helix: 2,
+      root: await dahRoot(state),
+      vertices: Object.keys(state.vertices).length,
+      edges: state.edges.length,
+      max_rank: maxRank(state),
+    };
+  }
+
+  /** Monotone join-semilattice DAH merge (`G_next = G_prev ⊔ Δ`); no `stale_parent` lock contention. */
+  async dahJoin(
+    delta: DahDelta,
+    observerTag = 1,
+    receipt?: CriticReceipt,
+    allowedVkeys: readonly string[] = [],
+  ): Promise<
+    | { ok: true; oxHex: string; oxSha256: string; prevRoot: string; deltaRoot: string; nextRoot: string; maxRank: number }
+    | { ok: false; code: string }
+  > {
+    const built = await buildDah(delta);
+    if (!built.ok) return built;
+    const prev = await this.dahState();
+    const ox = await encodeOx(observerTag, prev, built.state);
+    if (receipt) {
+      const err = verifyCriticReceipt(receipt, ox.oxHex, allowedVkeys);
+      if (err) return { ok: false, code: err };
+    }
+    await this.putDahDelta(built.state);
+    return { ok: true, ...ox };
   }
 }
 
