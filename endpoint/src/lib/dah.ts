@@ -3,7 +3,7 @@
 // Workers never bundle sp1-sdk or WASM BN254 pairing; they verify schema, rank-monotone
 // DAH invariants, 112-byte O(x) roots, and pinned (vkey, oxSha256, proofDigest) receipts.
 import { hex, utf8 } from "./bytes";
-import { HEX64 } from "./model";
+import { cid, HEX64, type Claim, type Locus } from "./model";
 
 export const DAH_VERSION = 2;
 export const OX_LEN = 112;
@@ -216,4 +216,37 @@ export function verifyCriticReceipt(
   const version = parseInt(receipt.ox_hex.slice(0, 8), 16);
   if (version !== DAH_VERSION) return "bad_version";
   return null;
+}
+
+const ZERO_HASH = "0".repeat(64);
+
+/** Project a set of Helix claims into a rank-monotone DAH delta (subject@rank 0 → claim@rank 1). */
+export async function claimsToDah(claims: readonly Claim[]): Promise<DahState> {
+  const vertices: Record<string, number> = {};
+  const edges = new Set<string>();
+  for (const c of claims) {
+    const claimHash = await cid(c);
+    const subjVid = await vertexId({ id: c.subject, rank: 0, payload_hash: ZERO_HASH });
+    const claimVid = await vertexId({ id: `cid:${claimHash}`, rank: 1, payload_hash: claimHash });
+    vertices[subjVid] = 0;
+    vertices[claimVid] = 1;
+    edges.add(
+      await edgeId({
+        label: c.predicate,
+        sources: [subjVid],
+        targets: [claimVid],
+        proof_hash: claimHash,
+      }),
+    );
+  }
+  return { vertices, edges: [...edges].sort() };
+}
+
+/** Seed a DAH state from all loci in `genome.json`. */
+export async function lociToDah(loci: Record<string, Locus>): Promise<DahState> {
+  let state = emptyDah();
+  for (const locus of Object.values(loci)) {
+    state = joinDah(state, await claimsToDah(locus.claims));
+  }
+  return state;
 }

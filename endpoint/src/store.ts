@@ -8,7 +8,7 @@ import {
   cid, foldRoot, isExpired, rootEmpty, type Chain, type Claim, type Genome, type Locus, type Receipt, type Roles,
 } from "./lib/model";
 import {
-  buildDah, dahRoot, emptyDah, encodeOx, joinDah, maxRank, verifyCriticReceipt,
+  buildDah, claimsToDah, dahRoot, emptyDah, encodeOx, joinDah, lociToDah, maxRank, verifyCriticReceipt,
   type CriticReceipt, type DahDelta, type DahState,
 } from "./lib/dah";
 
@@ -46,6 +46,7 @@ export class Store extends DurableObject {
       updated: new Date().toISOString().slice(0, 10),
     };
     for (const [id, locus] of Object.entries(GENOME_SEED.loci)) seed["locus:" + id] = locus;
+    seed["dah:state"] = await lociToDah(GENOME_SEED.loci);
     await this.ctx.storage.put(seed);
   }
 
@@ -191,8 +192,12 @@ export class Store extends DurableObject {
     const ids = (await this.ctx.storage.get<string[]>("ids")) ?? [];
     if (!ids.includes(input.id)) ids.push(input.id);
 
+    const prevDah = (await this.ctx.storage.get<DahState>("dah:state")) ?? emptyDah();
+    const nextDah = joinDah(prevDah, await claimsToDah(input.append));
+
     await this.ctx.storage.put({
       ["locus:" + input.id]: next,
+      "dah:state": nextDah,
       ids,
       updated: receipt.at.slice(0, 10),
       [receiptKey]: { rna: input.rnaDigest, receipt, response: input.response },
