@@ -46,8 +46,27 @@ export class Store extends DurableObject {
       updated: new Date().toISOString().slice(0, 10),
     };
     for (const [id, locus] of Object.entries(GENOME_SEED.loci)) seed["locus:" + id] = locus;
-    seed["dah:state"] = await lociToDah(GENOME_SEED.loci);
     await this.ctx.storage.put(seed);
+    await this.putDahDelta(await lociToDah(GENOME_SEED.loci));
+    await this.ctx.storage.put("dah:seeded", true);
+  }
+
+  private async putDahDelta(delta: DahState): Promise<void> {
+    const entries: [string, unknown][] = [
+      ...Object.entries(delta.vertices).map(([vid, rank]): [string, number] => ["dah:v:" + vid, rank]),
+      ...delta.edges.map((eid): [string, number] => ["dah:e:" + eid, 1]),
+    ];
+    for (let i = 0; i < entries.length; i += 128) {
+      await this.ctx.storage.put(Object.fromEntries(entries.slice(i, i + 128)));
+    }
+  }
+
+  private async ensureDahSeeded(): Promise<void> {
+    await this.init();
+    if (await this.ctx.storage.get<boolean>("dah:seeded")) return;
+    const g = await this.genome();
+    await this.putDahDelta(await lociToDah(g.loci));
+    await this.ctx.storage.put("dah:seeded", true);
   }
 
   async roles(): Promise<Roles> {
@@ -192,25 +211,32 @@ export class Store extends DurableObject {
     const ids = (await this.ctx.storage.get<string[]>("ids")) ?? [];
     if (!ids.includes(input.id)) ids.push(input.id);
 
-    const prevDah = (await this.ctx.storage.get<DahState>("dah:state")) ?? emptyDah();
-    const nextDah = joinDah(prevDah, await claimsToDah(input.append));
+    const dahDelta = await claimsToDah(input.append);
 
     await this.ctx.storage.put({
       ["locus:" + input.id]: next,
-      "dah:state": nextDah,
       ids,
       updated: receipt.at.slice(0, 10),
       [receiptKey]: { rna: input.rnaDigest, receipt, response: input.response },
       ["spent:" + input.nonce]: input.expires,
     });
+    await this.putDahDelta(dahDelta);
     await this.ctx.storage.delete("offer:" + input.nonce);
     await this.sweepAt(Date.parse(input.expires));
     return { state: "sealed", receipt, response: input.response };
   }
 
   async dahState(): Promise<DahState> {
-    await this.init();
-    return (await this.ctx.storage.get<DahState>("dah:state")) ?? emptyDah();
+    await this.ensureDahSeeded();
+    const vertices: Record<string, number> = {};
+    for (const [k, rank] of await this.ctx.storage.list<number>({ prefix: "dah:v:" })) {
+      vertices[k.slice("dah:v:".length)] = rank;
+    }
+    const edges: string[] = [];
+    for (const [k] of await this.ctx.storage.list<number>({ prefix: "dah:e:" })) {
+      edges.push(k.slice("dah:e:".length));
+    }
+    return { vertices, edges: edges.sort() };
   }
 
   async dahSummary(): Promise<{ helix: 2; root: string; vertices: number; edges: number; max_rank: number }> {
@@ -242,8 +268,7 @@ export class Store extends DurableObject {
       const err = verifyCriticReceipt(receipt, ox.oxHex, allowedVkeys);
       if (err) return { ok: false, code: err };
     }
-    const next = joinDah(prev, built.state);
-    await this.ctx.storage.put("dah:state", next);
+    await this.putDahDelta(built.state);
     return { ok: true, ...ox };
   }
 }
