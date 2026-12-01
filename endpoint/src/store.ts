@@ -32,6 +32,8 @@ export type SettleOutcome =
   | { state: "sealed" | "receipt"; receipt: Receipt; response?: Record<string, unknown> }
   | { state: "fail"; code: string };
 
+export const INDEX_PAGES = 5000;
+
 export type Env = { STORE: DurableObjectNamespace<Store>; HELIX_SEED?: string };
 
 export class Store extends DurableObject {
@@ -84,9 +86,29 @@ export class Store extends DurableObject {
     return (await this.ctx.storage.get<Locus>("locus:" + id)) ?? null;
   }
 
+  /**
+   * Page ids: the legacy `ids` array in seal order, then one `idx:` key per later page in id order, so a
+   * settle writes one small key instead of rewriting a list that grows with the genome.
+   */
+  private async pageIds(after: string | null, limit: number): Promise<{ ids: string[]; more: boolean }> {
+    const legacy = (await this.ctx.storage.get<string[]>("ids")) ?? [];
+    const at = after === null ? 0 : legacy.indexOf(after) + 1;
+    const ids = after === null || at > 0 ? legacy.slice(at, at + limit + 1) : [];
+    if (ids.length <= limit) {
+      const startAfter = after !== null && at === 0 ? "idx:" + after : undefined;
+      const rest = limit + 1 - ids.length;
+      const rows = await this.ctx.storage.list({ prefix: "idx:", startAfter, ...(Number.isFinite(rest) ? { limit: rest } : {}) });
+      for (const k of rows.keys()) ids.push(k.slice("idx:".length));
+    }
+    return { ids: ids.slice(0, limit), more: ids.length > limit };
+  }
+
   async genome(): Promise<Genome> {
+    return this.genomeOf((await this.pageIds(null, Infinity)).ids);
+  }
+
+  private async genomeOf(ids: string[]): Promise<Genome> {
     await this.init();
-    const ids = (await this.ctx.storage.get<string[]>("ids")) ?? [];
     const loci: Record<string, Locus> = {};
     for (const id of ids) {
       const locus = await this.ctx.storage.get<Locus>("locus:" + id);
@@ -102,10 +124,14 @@ export class Store extends DurableObject {
     };
   }
 
-  async index(): Promise<string> {
-    const genome = await this.genome();
+  /** The index, at most INDEX_PAGES pages at a time; `next` is the cursor for the rest. */
+  async index(after: string | null = null): Promise<string> {
+    await this.init();
+    const { ids, more } = await this.pageIds(after, INDEX_PAGES);
+    const genome = await this.genomeOf(ids);
     const updated = (await this.ctx.storage.get<string>("updated"))!;
-    return buildIndex(genome, updated);
+    const next = more ? "/index?after=" + encodeURIComponent(ids[ids.length - 1]) : undefined;
+    return buildIndex(genome, updated, next);
   }
 
   async putOffer(nonce: string, offer: Record<string, unknown>, expires: string): Promise<void> {
@@ -208,14 +234,12 @@ export class Store extends DurableObject {
       return { state: "fail", code: "bad_envelope" };
     }
 
-    const ids = (await this.ctx.storage.get<string[]>("ids")) ?? [];
-    if (!ids.includes(input.id)) ids.push(input.id);
-
+    const isNew = locus.claims.length === 0;
     const dahDelta = await claimsToDah(input.append);
 
     await this.ctx.storage.put({
       ["locus:" + input.id]: next,
-      ids,
+      ...(isNew ? { ["idx:" + input.id]: 1 } : {}),
       updated: receipt.at.slice(0, 10),
       [receiptKey]: { rna: input.rnaDigest, receipt, response: input.response },
       ["spent:" + input.nonce]: input.expires,
