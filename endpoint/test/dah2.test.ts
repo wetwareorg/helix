@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import VECTORS from "../../critic/vectors/dah-2.json";
 import {
-  buildDah, dahRoot, edgeId, emptyDah, encodeOx, joinDah, verifyCriticReceipt, vertexId,
+  buildDah, claimsToDah, dahRoot, edgeId, emptyDah, encodeOx, joinDah, verifyCriticReceipt, vertexId,
 } from "../src/lib/dah";
+import { cid, HEX64 } from "../src/lib/model";
 import { GENOME_SEED } from "../src/generated/static";
 
 describe("helix: 2 join-semilattice::DAH (%og-dah/1)", () => {
@@ -90,5 +91,26 @@ describe("helix: 2 join-semilattice::DAH (%og-dah/1)", () => {
     const vkey = "a".repeat(64);
     expect(verifyCriticReceipt({ vkey, ox_hex: oxHex, proof_digest: z }, oxHex, [])).toBe("invalid_vkey");
     expect(verifyCriticReceipt({ vkey, ox_hex: oxHex, proof_digest: z }, oxHex, [vkey])).toBeNull();
+  });
+
+  it("projects Helix claims with valid 32-byte cid hashes that round-trip through buildDah", async () => {
+    const firstLocus = Object.values(GENOME_SEED.loci)[0];
+    const claim = firstLocus.claims[0];
+    const projected = await claimsToDah([claim]);
+    const claimId = await cid(claim);
+    const claimHash = claimId.slice(4);
+    expect(HEX64.test(claimHash)).toBe(true);
+    const subjVid = await vertexId({ id: claim.subject, rank: 0, payload_hash: "0".repeat(64) });
+    const claimVid = await vertexId({ id: claimId, rank: 1, payload_hash: claimHash });
+    const built = await buildDah({
+      vertices: [
+        { id: claim.subject, rank: 0, payload_hash: "0".repeat(64) },
+        { id: claimId, rank: 1, payload_hash: claimHash },
+      ],
+      edges: [{ label: claim.predicate, sources: [subjVid], targets: [claimVid], proof_hash: claimHash }],
+    });
+    expect(built.ok).toBe(true);
+    if (!built.ok) return;
+    expect(await dahRoot(projected)).toBe(await dahRoot(built.state));
   });
 });

@@ -225,9 +225,10 @@ export async function claimsToDah(claims: readonly Claim[]): Promise<DahState> {
   const vertices: Record<string, number> = {};
   const edges = new Set<string>();
   for (const c of claims) {
-    const claimHash = await cid(c);
+    const claimId = await cid(c);
+    const claimHash = claimId.startsWith("cid:") ? claimId.slice(4) : claimId;
     const subjVid = await vertexId({ id: c.subject, rank: 0, payload_hash: ZERO_HASH });
-    const claimVid = await vertexId({ id: `cid:${claimHash}`, rank: 1, payload_hash: claimHash });
+    const claimVid = await vertexId({ id: claimId, rank: 1, payload_hash: claimHash });
     vertices[subjVid] = 0;
     vertices[claimVid] = 1;
     edges.add(
