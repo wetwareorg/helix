@@ -5,7 +5,7 @@ import type { Genome } from "../lib/model";
 export const DISCLAIMER = "helix is academic research material: it is not medical advice, a formulary, a treatment recommendation, or a protocol for synthesising any molecule; any medical or wet-lab use requires a licensed human, and an automated agent does not hold that licence.";
 
 export const GENOME_SEED = {
-  "helix": 1,
+  "helix": 2,
   "roles": {
     "endpoint": [
       "rqtfDp9sW2dLoSo0OVxwttCPr7isVreCpr5BUbS4NKg"

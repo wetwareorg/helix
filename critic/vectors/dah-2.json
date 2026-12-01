@@ -1,0 +1,142 @@
+{
+  "schema": "og-dah/1",
+  "version": 2,
+  "bottom_root": "d5f6fab4aca71bb31d7b24f08f7a97ae204acc8a9248b030a646af2a416d329f",
+  "vertices": [
+    {
+      "id": "hgnc:3236",
+      "rank": 0,
+      "payload_hash": "193b3f8cdbe37f8b79511cc1f67f611fe351ca1e12bc1bbd564e972aab056dd1",
+      "vid": "8fa7f4e52e997882d76662208c54f7af8081e521d25d3aaca1a4734498406424"
+    },
+    {
+      "id": "ensembl:ENSG00000146648",
+      "rank": 1,
+      "payload_hash": "6bd86373e637bdd321baca839b40d7dbebbb6e82eb065e5a02d8550a3dbf7cb9",
+      "vid": "32f315e90cd3693baf81c3da69d40125cf571d7896e689a23834fe4f79892ef7"
+    },
+    {
+      "id": "uniprot:P00533",
+      "rank": 2,
+      "payload_hash": "3d49f41a55b06f3b524a6c970e7b2757f0e93578eb67c7a65a9fd5dcb9658ac6",
+      "vid": "f019895a9c767f56551061cf29815b8a17c7b0ca4046f01baecec06c7e184593"
+    }
+  ],
+  "edges": [
+    {
+      "label": "same-as",
+      "sources": [
+        "8fa7f4e52e997882d76662208c54f7af8081e521d25d3aaca1a4734498406424"
+      ],
+      "targets": [
+        "32f315e90cd3693baf81c3da69d40125cf571d7896e689a23834fe4f79892ef7"
+      ],
+      "proof_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "eid": "e89d92c5766bb906b4ad2a45dfe2e5c9f9ca513c18b0c1e05db6ccbb6e368044"
+    },
+    {
+      "label": "supports",
+      "sources": [
+        "32f315e90cd3693baf81c3da69d40125cf571d7896e689a23834fe4f79892ef7",
+        "8fa7f4e52e997882d76662208c54f7af8081e521d25d3aaca1a4734498406424"
+      ],
+      "targets": [
+        "f019895a9c767f56551061cf29815b8a17c7b0ca4046f01baecec06c7e184593"
+      ],
+      "proof_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "eid": "b2c26d67b05f4021a9bca38943a40f835701978594da9b6f5aa81f1dbec3ee46"
+    }
+  ],
+  "join_transition": {
+    "prev_root": "18e3b9b712bd8d90c353a413a57827c09080f24ab880b1d153a8644da8598801",
+    "delta_root": "ceb1a9319466751727c3ec27a80a7c2f93f1d89c94c2097bc058640de5cd72f0",
+    "next_root": "4a441742e099408526f30bc3ee9cd057996a066616b9936c72725db90f7720c2",
+    "max_rank": 2,
+    "observer_tag": 1,
+    "ox_hex": "000000020000000118e3b9b712bd8d90c353a413a57827c09080f24ab880b1d153a8644da8598801ceb1a9319466751727c3ec27a80a7c2f93f1d89c94c2097bc058640de5cd72f04a441742e099408526f30bc3ee9cd057996a066616b9936c72725db90f7720c20000000000000002",
+    "ox_sha256": "432fd071f70da21b6e2237843b2266da4a9abb5d4b0c0858898df0396622b236"
+  },
+  "o_prof_non_saturation": {
+    "ab_vid": "b7bbdea29fd307c2ed7cb59fde9626b33151b8271b43e4320ed049d5aa59678e",
+    "ba_vid": "11ca7dee6ec21a90fc2fe1c1320a6f151f54f35cb25b23257c80bc3c5d0051bd",
+    "ab_root": "d87aa9e9b162d97e183db1dc4e556a5b1a9a886e929338659b70e03e64491f98",
+    "ba_root": "11b0d687090ca742fe3e723db93c7237b02fe5657f9199d6f6606c78e364d0d7"
+  },
+  "refusals": [
+    {
+      "case": "rank_equal",
+      "source_rank": 1,
+      "target_rank": 1,
+      "code": "rank_violation"
+    },
+    {
+      "case": "rank_backward",
+      "source_rank": 2,
+      "target_rank": 1,
+      "code": "rank_violation"
+    },
+    {
+      "case": "empty_targets",
+      "targets": [],
+      "code": "empty_targets"
+    },
+    {
+      "case": "cycle_two_hyperedges",
+      "edges": [
+        [
+          "a@0",
+          "b@1"
+        ],
+        [
+          "b@1",
+          "a@0"
+        ]
+      ],
+      "code": "rank_violation"
+    }
+  ],
+  "hyperedge_many_to_many": {
+    "vertices": [
+      {
+        "id": "hyper:s0",
+        "rank": 0,
+        "payload_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "vid": "3f705ce13f99d98eb8ca4429b3137c5f10fd601d65c82d1971d91f32b5f9863c"
+      },
+      {
+        "id": "hyper:s1",
+        "rank": 0,
+        "payload_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "vid": "790cabbc3a9ee0aa499ecc17e46541686bac1fd5630210e4065db21160bda76f"
+      },
+      {
+        "id": "hyper:t0",
+        "rank": 1,
+        "payload_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "vid": "b96066a844b5c70a4ebe60a1256314bd54bf63ee02ccb29a3dad6f4dbae20067"
+      },
+      {
+        "id": "hyper:t1",
+        "rank": 1,
+        "payload_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "vid": "c2caf9b58bc4e542ec1e4808d26939e20040dbc66b9c74d105d4f49527c060d1"
+      }
+    ],
+    "label": "binds",
+    "sources": [
+      "3f705ce13f99d98eb8ca4429b3137c5f10fd601d65c82d1971d91f32b5f9863c",
+      "790cabbc3a9ee0aa499ecc17e46541686bac1fd5630210e4065db21160bda76f"
+    ],
+    "targets": [
+      "b96066a844b5c70a4ebe60a1256314bd54bf63ee02ccb29a3dad6f4dbae20067",
+      "c2caf9b58bc4e542ec1e4808d26939e20040dbc66b9c74d105d4f49527c060d1"
+    ],
+    "proof_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "eid": "3d79cef8e549f344df5030b9d286f6d52befda4c9fed09a601f94e73b42a0013",
+    "root": "a6b5198c492aaffa63a0415220be9685b347faf61aff76337e3658e1883feec6",
+    "not_pairwise": {
+      "note": "one 2x2 hyperedge is not the four binary edges s_i->t_j",
+      "pairwise_root": "859a5aaac89fc7f2aa3bba472e61510a6874ba7e20530374a43647b7618b7659"
+    }
+  }
+}

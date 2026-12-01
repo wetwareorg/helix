@@ -1,0 +1,10 @@
+[package]
+name = "dah-host"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Local CPU Critic host (execute before prove, P6; no external prover network)"
+
+[dependencies]
+dah-core = { path = "../core" }
+serde_json = "1"
