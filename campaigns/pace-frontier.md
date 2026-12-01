@@ -168,7 +168,7 @@ The campaign layer is wrong if any of these is seen:
 - `wetwareorg/bell` at `2543b9dee1e387f459cae849307fc4aae910a38a`. Claim: Mission, Need, Case, Group, Member, Invention, the turn order and the systems gate. Boundary: helix runs no controller.
 - `wetwareorg/popper` at `32c0a9ff49b71031a9dd1a991e349d18b5689b1c`. Claim: the night, the prediction stated before the run, the Prover and the per-lane swarm. Boundary: a verdict is corroboration, never truth.
 - `wetwareorg/agora` at `f3c87977b5065fe1c7b909ee0537e10b655dd7cc`. Claim: lane channels and the board. Boundary: a cast is never evidence here.
-- `wetwareorg/web` at `7bcd62b1b9463907693645a4e76e80219453bac4`. Claim: the reasoning style and the DNA primitive (`docs/organize-stack.md`).
+- `wetwareorg/web` at `84fcc11f2a83e7f1a515d3aad54ecda5018ead31`. Claim: the reasoning style (Type 1 steps and K-line-gated Type 2 traces, contract §19) and the DNA primitive (`docs/organize-stack.md`).
 - `wetwareorg/tesseract` at `94616c82cdc5889429f16ffa3677dd6a02e65b04`. Claim: a `tess1` plan root for a proposed build.
 - `wetwareorg/bases` at `045cd28e123c825f57d0c0e3cc639b9de59a9603`. Claim: the chromosome token a `dna:` page reads.
 - Bashor CJ, Horwitz AA, Peisajovich SG, Lim WA. Rewiring cells: synthetic biology as a tool to interrogate the organizational principles of living systems. Annu Rev Biophys 2010;39:515–537. `pmid:20192780`. Claim: a biological function is addressed as a rewirable module, which is why a frontier is a function in a compartment. Boundary: cited as framing, not as evidence for any claim.
