@@ -113,4 +113,10 @@ describe("helix: 2 join-semilattice::DAH (%og-dah/1)", () => {
     if (!built.ok) return;
     expect(await dahRoot(projected)).toBe(await dahRoot(built.state));
   });
+
+  it("roots a 200k-vertex graph without overflowing the stack", async () => {
+    const vertices: Record<string, number> = {};
+    for (let i = 0; i < 200_000; i++) vertices[i.toString(16).padStart(64, "0")] = 0;
+    await expect(dahRoot({ vertices, edges: [] })).resolves.toMatch(HEX64);
+  });
 });

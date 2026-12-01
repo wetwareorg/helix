@@ -90,8 +90,19 @@ function lp(b: Uint8Array): Uint8Array {
   return concat(u32be(b.length), b);
 }
 
+// Built in place: spreading every item into concat() overflows the stack on large graphs.
 function lpList32(hexItems: string[]): Uint8Array {
-  return concat(u32be(hexItems.length), ...hexItems.map(fromHex));
+  let len = 4;
+  for (const h of hexItems) len += h.length / 2;
+  const out = new Uint8Array(len);
+  out.set(u32be(hexItems.length));
+  let off = 4;
+  for (const h of hexItems) {
+    const b = fromHex(h);
+    out.set(b, off);
+    off += b.length;
+  }
+  return out;
 }
 
 export async function vertexId(v: DahVertex): Promise<string> {
