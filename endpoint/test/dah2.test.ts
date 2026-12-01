@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import VECTORS from "../../critic/vectors/dah-2.json";
 import {
-  buildDah, claimsToDah, dahRoot, edgeId, emptyDah, encodeOx, joinDah, verifyCriticReceipt, vertexId,
+  buildDah, claimsToDah, dahRoot, dahRootStream, edgeId, emptyDah, encodeOx, joinDah, Sha256, verifyCriticReceipt, vertexId,
 } from "../src/lib/dah";
 import { cid, HEX64 } from "../src/lib/model";
 import { GENOME_SEED } from "../src/generated/static";
@@ -112,5 +112,32 @@ describe("helix: 2 join-semilattice::DAH (%og-dah/1)", () => {
     expect(built.ok).toBe(true);
     if (!built.ok) return;
     expect(await dahRoot(projected)).toBe(await dahRoot(built.state));
+  });
+
+  it("roots a 200k-vertex graph without overflowing the stack", async () => {
+    const vertices: Record<string, number> = {};
+    for (let i = 0; i < 200_000; i++) vertices[i.toString(16).padStart(64, "0")] = 0;
+    await expect(dahRoot({ vertices, edges: [] })).resolves.toMatch(HEX64);
+  });
+
+  it("Sha256 matches WebCrypto across block boundaries and split updates", async () => {
+    for (const n of [0, 1, 55, 56, 63, 64, 65, 119, 120, 1000, 4097]) {
+      const data = new Uint8Array(n).map((_, i) => (i * 31 + n) & 255);
+      const want = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+      expect(new Sha256().update(data).digest()).toEqual(want);
+      const cut = Math.floor(n / 3);
+      expect(new Sha256().update(data.subarray(0, cut)).update(data.subarray(cut)).digest()).toEqual(want);
+    }
+  });
+
+  it("dahRootStream over sorted pages equals dahRoot", async () => {
+    const vertices: Record<string, number> = {};
+    for (let i = 0; i < 2500; i++) vertices[(i * 2654435761 >>> 0).toString(16).padStart(64, "a")] = i % 3;
+    const edges = Array.from({ length: 1700 }, (_, i) => (i * 40503).toString(16).padStart(64, "e")).sort();
+    const pages = (ids: string[]) => async function* () { for (let i = 0; i < ids.length; i += 333) yield ids.slice(i, i + 333); };
+    const sv = Object.keys(vertices).sort();
+    expect(await dahRootStream(sv.length, pages(sv), edges.length, pages(edges))).toBe(await dahRoot({ vertices, edges }));
+    expect(await dahRootStream(0, pages([]), 0, pages([]))).toBe(await dahRoot({ vertices: {}, edges: [] }));
+    await expect(dahRootStream(sv.length + 1, pages(sv), 0, pages([]))).rejects.toThrow();
   });
 });

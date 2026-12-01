@@ -8,9 +8,11 @@ import {
   cid, foldRoot, isExpired, rootEmpty, type Chain, type Claim, type Genome, type Locus, type Receipt, type Roles,
 } from "./lib/model";
 import {
-  buildDah, claimsToDah, dahRoot, emptyDah, encodeOx, joinDah, lociToDah, maxRank, verifyCriticReceipt,
+  buildDah, claimsToDah, dahRootStream, emptyDah, encodeOx, joinDah, lociToDah, maxRank, verifyCriticReceipt,
   type CriticReceipt, type DahDelta, type DahState,
 } from "./lib/dah";
+
+const DAH_PAGE = 10_000;
 
 export type SettleInput = {
   id: string;
@@ -263,15 +265,33 @@ export class Store extends DurableObject {
     return { vertices, edges: edges.sort() };
   }
 
+  /** Sorted `prefix` keys, `DAH_PAGE` at a time, with the prefix stripped. */
+  private async *dahKeys(prefix: string, each?: (v: number) => void): AsyncIterable<string[]> {
+    let startAfter: string | undefined;
+    for (;;) {
+      const rows = await this.ctx.storage.list<number>({ prefix, startAfter, limit: DAH_PAGE });
+      const ids: string[] = [];
+      for (const [k, v] of rows) {
+        ids.push(k.slice(prefix.length));
+        each?.(v);
+        startAfter = k;
+      }
+      if (ids.length) yield ids;
+      if (rows.size < DAH_PAGE) return;
+    }
+  }
+
+  /**
+   * Same root as `dahRoot(await this.dahState())`, streamed in pages: one pass counts (the root
+   * length-prefixes each list), a second hashes. Only storage is awaited, so no write lands between passes.
+   */
   async dahSummary(): Promise<{ helix: 2; root: string; vertices: number; edges: number; max_rank: number }> {
-    const state = await this.dahState();
-    return {
-      helix: 2,
-      root: await dahRoot(state),
-      vertices: Object.keys(state.vertices).length,
-      edges: state.edges.length,
-      max_rank: maxRank(state),
-    };
+    await this.ensureDahSeeded();
+    let vertices = 0, edges = 0, max_rank = 0;
+    for await (const p of this.dahKeys("dah:v:", (r) => { if (r > max_rank) max_rank = r; })) vertices += p.length;
+    for await (const p of this.dahKeys("dah:e:")) edges += p.length;
+    const root = await dahRootStream(vertices, () => this.dahKeys("dah:v:"), edges, () => this.dahKeys("dah:e:"));
+    return { helix: 2, root, vertices, edges, max_rank };
   }
 
   /** Monotone join-semilattice DAH merge (`G_next = G_prev ⊔ Δ`); no `stale_parent` lock contention. */
