@@ -79,15 +79,15 @@ export function askOf(message: unknown): HelixAsk | null {
   return null;
 }
 
-/** A msg/N message (docs/speak-protocol.md) carried in a data part, or null; /msg refuses N != 1. */
+/** A msg/N message (docs/speak-protocol.md) carried in a data part, or null; msg/1 is preferred; /msg refuses N != 1. */
 export function msgOf(message: unknown): Record<string, unknown> | null {
   const parts = (message as { parts?: unknown })?.parts;
   if (!Array.isArray(parts)) return null;
-  for (const p of parts as Part[]) {
-    const d = p?.data as Record<string, unknown> | undefined;
-    if (d && typeof d === "object" && !Array.isArray(d) && typeof d.helix === "string" && d.helix.startsWith("msg/")) return d;
-  }
-  return null;
+  const msgs = (parts as Part[])
+    .map((p) => p?.data as Record<string, unknown> | undefined)
+    .filter((d): d is Record<string, unknown> =>
+      !!d && typeof d === "object" && !Array.isArray(d) && typeof d.helix === "string" && d.helix.startsWith("msg/"));
+  return msgs.find((d) => d.helix === "msg/1") ?? msgs[0] ?? null;
 }
 
 const KEEP = ["Helix-Root", "Helix-Renderer", "Helix-Disclaimer", "Helix-Content", "Retry-After"];

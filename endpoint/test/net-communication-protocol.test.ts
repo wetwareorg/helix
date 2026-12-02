@@ -237,6 +237,11 @@ describe("[test]NET-communication-protocol: bindings", () => {
     expect(res.result.message.parts[0].data).toMatchObject({ type: "refuse", code: "bad_version" });
   });
 
+  it("A2A: a msg/1 part is answered even after an unsupported msg part", () => {
+    const want = { helix: MSG, type: "want", id: "hgnc:3236" };
+    expect(msgOf({ parts: [{ data: { helix: "msg/2", type: "want", id: "hgnc:3236" } }, { data: want }] })).toEqual(want);
+  });
+
   it("the agent card advertises the speak skill", async () => {
     const { fetch } = await net();
     const card = (await (await fetch(new Request(`${ORIGIN}/.well-known/agent-card.json`))).json()) as any;
