@@ -206,6 +206,35 @@ describe("[test]NET-communication-protocol: bindings", () => {
     expect(h).toMatchObject({ type: "have", from: roots[2], root: locus.root, claims: locus.claims.slice(2) });
     expect(seen.at(-1)!.headers.get("PAYMENT-SIGNATURE")).toBeTruthy();
     expect((await call({ helix: MSG, type: "edit", id: "hgnc:3236", payment: 7 })).code).toBe("bad_envelope");
+    const wrapped = btoa(JSON.stringify(payment)).replace(/(.{20})/g, "$1\n");
+    const w = await call([{ helix: MSG, type: "edit", id: "hgnc:3236", payment: wrapped }, { helix: MSG, type: "want", id: "hgnc:3236" }]);
+    expect(w.map((x: any) => x.type)).toEqual(["have", "have"]);
+  });
+
+  it("a refused signed edit answers refuse with the flow's code", async () => {
+    const { db } = await net();
+    const deps: Deps = {
+      origin: ORIGIN,
+      locus: (id) => db.locus(id),
+      dispatch: async () => Response.json({ x402Version: 2, error: "stale_parent", extensions: { "helix-page": { info: {} } } }, { status: 402 }),
+    };
+    const r = await speak(
+      new Request(`${ORIGIN}/msg`, { method: "POST", body: JSON.stringify({ helix: MSG, type: "edit", id: "hgnc:3236", payment: { payload: { rna: {} } } }) }),
+      deps,
+    ).then((x) => x.json() as Promise<any>);
+    expect(r).toEqual({ helix: MSG, type: "refuse", id: "hgnc:3236", code: "stale_parent" });
+  });
+
+  it("A2A: an unsupported msg version is refused, not read", async () => {
+    const { fetch } = await net();
+    const msg = { messageId: "m2", role: "ROLE_USER", parts: [{ data: { helix: "msg/2", type: "want", id: "hgnc:3236" } }] };
+    const req = new Request(`${ORIGIN}/a2a`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "A2A-Version": "1.0" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "SendMessage", params: { message: msg } }),
+    });
+    const res = (await (await fetch(req)).json()) as any;
+    expect(res.result.message.parts[0].data).toMatchObject({ type: "refuse", code: "bad_version" });
   });
 
   it("the agent card advertises the speak skill", async () => {
