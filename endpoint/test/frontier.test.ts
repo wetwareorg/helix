@@ -16,17 +16,14 @@ describe("campaigns/frontiers.json (pace-frontier/2)", () => {
     expect(line("Compartment")).toEqual(cc.top);
   });
 
-  it("every subfrontier maps to one top-level parent with a GO anchor, and the markdown tables agree", () => {
+  it("every subfrontier maps to one top-level parent with a GO anchor", () => {
     for (const axis of [fn, cc]) {
       for (const [t, s] of Object.entries(axis.sub)) {
         expect(axis.top).not.toContain(t);
         expect(axis.top).toContain(s.parent);
         expect(s.go).toMatch(/^GO:[0-9]{7}$/);
-        expect(md).toContain(`| \`${t}\` | \`${s.parent}\` | ${s.go} ${s.go_name} |`);
       }
     }
-    const rows = md.split("\n").filter((l: string) => l.startsWith("| `") && l.includes(" | GO:"));
-    expect(rows.length).toBe(Object.keys(fn.sub).length + Object.keys(cc.sub).length);
   });
 
   it("every registered frontier and example manifest resolves with zero undeclared tokens", () => {

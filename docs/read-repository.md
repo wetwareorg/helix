@@ -29,6 +29,7 @@ Read `DISCLAIMER` before any node. Then take the first row that covers the task 
 | Task | Path |
 |---|---|
 | Read a page | `systems/serve-endpoint.md` §GET |
+| Re-check a page you hold, or talk to helix in messages (`msg/1`, A2A) | `docs/speak-protocol.md` |
 | Find a page ID | `skills/resolve-locus.md` |
 | Propose an edit | `skills/transcribe-page.md` → `skills/verify-claim.md` |
 | Check a claim or citation | `skills/verify-claim.md` → `docs/pin-references.md` |
@@ -41,25 +42,6 @@ Read `DISCLAIMER` before any node. Then take the first row that covers the task 
 | Place helix in the wetware stack, or name a value from web, bases or tesseract | `docs/organize-stack.md` |
 | Traverse without reading prose | `ooc/helix.og` |
 | Anything else, or a conflict | `docs/follow-agent-contract.md` |
-
-## Reading order
-
-```mermaid { type: notebook.cell }
-flowchart LR
-    D[DISCLAIMER] --> R[read-repository]
-    R --> C[follow-agent-contract]
-    C --> P[pin-references]
-    C --> L[resolve-locus]
-    L --> T[transcribe-page]
-    T --> V[verify-claim]
-    P --> V
-    V --> S[seal-page]
-    S --> E[serve-endpoint]
-    C --> E
-    C --> M[campaigns/pace-frontier]
-    M --> A[campaigns/commit-artefact]
-    A --> P
-```
 
 ## Licence
 

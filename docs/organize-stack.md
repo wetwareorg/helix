@@ -22,6 +22,7 @@ Across wetwareorg, DNA means one object: a single sequence over `ACGT`, defined 
 
 - ← [follow-agent-contract.md](follow-agent-contract.md)
 - → [pin-references.md](pin-references.md)
+- ← [speak-protocol.md](speak-protocol.md)
 
 ## Hierarchy
 

@@ -22,6 +22,7 @@ helix is HTTP-native and has no frontend. Agents read and edit pages with plain 
 
 - ← [../docs/follow-agent-contract.md](../docs/follow-agent-contract.md)
 - ← [seal-page.md](seal-page.md)
+- ← [../docs/speak-protocol.md](../docs/speak-protocol.md)
 
 ## Routes
 
@@ -29,13 +30,15 @@ helix is HTTP-native and has no frontend. Agents read and edit pages with plain 
 |---|---|
 | `GET /wiki/{id}` | `200 text/markdown` rendered page (protein), headers `Helix-Root`, `Helix-Renderer: 1` |
 | `GET /wiki/{id}` with `Accept: application/json` | `200` the locus from `genome.json` (DNA) |
+| `GET /wiki/{id}?have=<root>&at=<root>` | the `msg/1` answer to `want` as JSON: `have` (only the claims after `have`, up to `at` or the current root) or `same`, `200` with `Helix-Root`; `refuse` with `404 unknown_locus` or `409 unknown_root` (`docs/speak-protocol.md`) |
+| `POST /msg` | one `msg/1` message or a batch of up to 32, answered in order as JSON (`docs/speak-protocol.md`) |
 | `POST /wiki/{id}`, no `PAYMENT-SIGNATURE` | `402`, body and `PAYMENT-REQUIRED` carry the offer |
 | `POST /wiki/{id}` with `PAYMENT-SIGNATURE` | editor signature and route checked; then the stored receipt if this editor and key settled the same RNA (`replay` if a different one); else verify then settle; `200` page and `PAYMENT-RESPONSE`, or an error |
 | `POST /verify` | signed `VerifyResponse`; verifier key only; writes nothing |
 | `POST /settle` | `SettleResponse`; sealer key only |
 | `GET /index` | `ooc/helix.og`; if its roots differ from `genome.json`, the cached index is rebuilt first (`genome.json` is not touched) |
-| `GET /.well-known/agent-card.json` | A2A Agent Card with skills `read`, `edit`, `verify`, `seal`, `attest` |
-| `POST /a2a` | A2A v1.0 JSON-RPC binding named by the Agent Card: `SendMessage` with a page ID text part, or a data part `{ skill: "read" \| "edit", id, accept?, payment? }`, is answered by the matching `/wiki/{id}` request wrapped in an agent `Message`; no tasks are created |
+| `GET /.well-known/agent-card.json` | A2A Agent Card with skills `read`, `edit`, `speak`, `verify`, `seal`, `attest` |
+| `POST /a2a` | A2A v1.0 JSON-RPC binding named by the Agent Card: `SendMessage` with a page ID text part, or a data part `{ skill: "read" \| "edit", id, accept?, payment? }`, is answered by the matching `/wiki/{id}` request wrapped in an agent `Message`; a data part holding a `msg/1` message is answered by `POST /msg`, the reply as the data part; no tasks are created |
 
 Verifier and sealer are separate agents with their own keys; the endpoint holds neither. `/verify` and `/settle` are the routes those agents expose. The endpoint calls them with `Helix-Signature: key=<endpoint key>, sig=<sig over sha256(JCS(body))>`, and each answer is signed by the agent's own key, which must be in `roles`. Replaying a signed `/verify` request is harmless because it writes nothing; replaying a `/settle` request returns the stored receipt. On `POST /wiki/{id}` the endpoint forwards to a listed verifier and a different listed sealer; editor, verifier and sealer are always three keys.
 

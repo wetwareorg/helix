@@ -11,7 +11,8 @@
     { "pattern": "getwetware.xyz/index*", "zone_name": "getwetware.xyz" },
     { "pattern": "getwetware.xyz/dah*", "zone_name": "getwetware.xyz" },
     { "pattern": "getwetware.xyz/.well-known/agent-card.json*", "zone_name": "getwetware.xyz" },
-    { "pattern": "getwetware.xyz/a2a*", "zone_name": "getwetware.xyz" }
+    { "pattern": "getwetware.xyz/a2a*", "zone_name": "getwetware.xyz" },
+    { "pattern": "getwetware.xyz/msg*", "zone_name": "getwetware.xyz" }
   ],
   "vars": { "HELIX_KEY": "rqtfDp9sW2dLoSo0OVxwttCPr7isVreCpr5BUbS4NKg" },
   "services": [

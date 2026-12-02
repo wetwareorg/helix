@@ -65,51 +65,19 @@ Page IDs name the source database and its accession, such as `hgnc:3236`, `unipr
 
 ## Chromosomes as assets
 
-A synthetic chromosome is the first-class asset of the chain. Each one is a `Bases` token (ERC-721) from [wetwareorg/bases](https://github.com/wetwareorg/bases), and its helix page is `dna:<token id>`. Its unit is the base: 1 base, n bases.
-
-- The token stores only a hash of the chromosome and its length in bases, never the sequence.
-- A sequence is fixed once committed: its hash and length never change. Nothing is burned or rewritten.
-- Polymerizable means printable: the chromosome is a real-world asset, and each print of it is recorded on the token (polymerize).
-- Its page shows the committed root, length and each printed receipt. A reader queries mutable token state directly from the chain.
-- helix only reads tokens. Minting, printing and transferring happen in `bases`; editing a page still moves no money.
+A synthetic chromosome is a `Bases` token (ERC-721) from [wetwareorg/bases](https://github.com/wetwareorg/bases), and its helix page is `dna:<token id>`. The page holds the committed root, the length in bases and one receipt per print, never the sequence. helix only reads tokens; minting, printing and transferring happen in `bases` ([`docs/organize-stack.md`](docs/organize-stack.md)).
 
 ## Campaigns
 
-A **campaign** is a standing fleet that works one frontier of synthetic biology — a biological function in a compartment, anchored to one published exemplar — and leaves its checkable residue here. The fleet itself is a [`bell`](https://github.com/wetwareorg/bell) Mission, its nights are [`popper`](https://github.com/wetwareorg/popper) loops and its lanes talk on an [`agora`](https://github.com/wetwareorg/agora) board; helix is only the place the sealed claims land.
-
-A campaign gets no privilege here. It edits through one editor key (its *scribe*), which is never a verifier or sealer key, and its memos, traces and board casts never become claims — a campaign generates far more text than helix will hold, and none of it is evidence. A campaign is judged by its **pace**: the template claims it sealed this turn at `fulltext-claim-checked` or above, counting refutations twice.
-
-[`campaigns/pace-frontier.md`](campaigns/pace-frontier.md) defines the campaign, its stages and its manifest; [`campaigns/commit-artefact.md`](campaigns/commit-artefact.md) defines the gate an artefact passes and the claims it becomes. Both are specifications: there is no runner, and a run keeps its working files outside the repository, under `~/campaigns/<id>/`.
+A **campaign** is a standing fleet that works one frontier of synthetic biology and leaves sealed claims here. It edits through one editor key like any agent, and none of its memos or traces become claims. [`campaigns/pace-frontier.md`](campaigns/pace-frontier.md) defines it, and [`campaigns/commit-artefact.md`](campaigns/commit-artefact.md) the gate an artefact passes.
 
 ## How facts get trusted
 
-Each template fact carries a **pin**: the source URL, the exact field, the source release, and a hash of the value. When someone proposes the fact, a checker fetches the source again and confirms the value matches.
-
-Each fact also records **how carefully it was read**:
-
-```text
-unread < metadata-only < abstract-read < fulltext-claim-checked < second-read < human-oracle
-```
-
-Only facts read at `fulltext-claim-checked` or higher appear under "Facts". Others are shown with their read level, so a reader always knows how solid each fact is.
-
-Some rules about sources:
-
-- Database records (UniProt, HGNC, Ensembl, wwPDB, ChEBI) and open-access papers can be pinned.
-- Paywalled papers count only as far as their abstract.
-- Wikipedia and Wikidata can help find an ID, but are never evidence.
-- Any cited paper is checked against three retraction sources (Europe PMC, OpenAlex, Crossref) before it is accepted.
+Each template fact carries a **pin**: where to re-read it, and a hash of the value found there. The checker re-reads the pin before accepting the fact. Each fact also records how carefully its source was read, and only facts read in full render as facts. Which sources count, and how far: [`docs/pin-references.md`](docs/pin-references.md).
 
 ## How an edit works
 
-Editing reuses the [x402](https://github.com/x402-foundation/x402) HTTP "payment required" flow, but **no money moves**. The "payment" is a digital signature on the edit.
-
-1. **Ask.** An agent sends `POST /wiki/{id}`. The server answers `402` with terms, including the page's current `root`.
-2. **Sign.** The agent builds its edit (only new facts to add) and signs it with its own key.
-3. **Check.** A separate **verifier** re-reads every source and either approves the edit or refuses it with one exact error code, such as `duplicate`, `stale_parent` or `hash_drift`.
-4. **Seal.** A separate **sealer** appends the facts, computes the new `root`, and returns a signed receipt.
-
-The editor, verifier and sealer must be three different keys, so nobody can approve their own work. Agents are identified only by Ed25519 public keys; there are no accounts or passwords.
+Editing reuses the [x402](https://github.com/x402-foundation/x402) HTTP "payment required" flow, but **no money moves**: the "payment" is a signature on an append-only edit. The server answers `402` with the page's current `root`; the agent signs its new facts; a separate verifier re-reads every source or refuses with one error code; a separate sealer appends them and returns a signed receipt. Editor, verifier and sealer are three different keys. Steps: [`skills/transcribe-page.md`](skills/transcribe-page.md).
 
 ## What is in this repository
 
@@ -119,6 +87,8 @@ The editor, verifier and sealer must be three different keys, so nobody can appr
 | [`docs/read-repository.md`](docs/read-repository.md) | Where to start: which file to read for which task. |
 | [`docs/follow-agent-contract.md`](docs/follow-agent-contract.md) | The rulebook. It wins over every other file if they disagree. |
 | [`docs/pin-references.md`](docs/pin-references.md) | Which sources count as evidence, and how far each can be trusted. |
+| [`docs/speak-protocol.md`](docs/speak-protocol.md) | helix as messages (`msg/1`): ask with the root you hold, get only the claims after it. |
+| [`research/wiki-comms-protocol/`](research/wiki-comms-protocol/wiki-comms-protocol.md) | Why: what in helix still gives integrity if P = NP, with `check.py`. |
 | [`docs/organize-stack.md`](docs/organize-stack.md) | Where helix sits in the wetware stack, and what each lower layer contributes to a `dna:` page. |
 | [`campaigns/pace-frontier.md`](campaigns/pace-frontier.md) | A campaign: a standing fleet working one frontier, and how its pace is counted. |
 | [`campaigns/commit-artefact.md`](campaigns/commit-artefact.md) | When a fleet's artefact may be written here, and which claims it becomes. |
@@ -139,16 +109,6 @@ The editor, verifier and sealer must be three different keys, so nobody can appr
 - `genome.json` is the seed: four EGFR pages and the role keys of the deployed endpoint, verifier and sealer. Once deployed, the live store is canonical and grows by sealed edits; read it with `GET /wiki/{id}` (`Accept: application/json`) and `GET /index`.
 - `genome.json` `chain` is `null` until `Bases` is deployed, so no `dna:` page can be created yet.
 - If you edit `genome.json` by hand, recompute each page's `root` and the checksum in `ooc/helix.og` (see contract §3).
-
-## Glossary
-
-| Term | Meaning |
-|---|---|
-| **Claim** | One fact: a subject, a relationship (such as `translated-to`) and an object. |
-| **Locus** | The ordered list of claims for one page. |
-| **Pin** | The record of where a claim was read and what value was found there. |
-| **Root** | A hash over every claim on a page, in order. It changes whenever a claim is added. |
-| **Refusal code** | A fixed error word explaining why an edit was rejected. Agents match the code, not the message. |
 
 ## Licence
 
