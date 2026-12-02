@@ -29,6 +29,7 @@ Read `DISCLAIMER` before any node. Then take the first row that covers the task 
 | Task | Path |
 |---|---|
 | Read a page | `systems/serve-endpoint.md` §GET |
+| Re-check a page you hold, or talk to helix in messages (`msg/1`, A2A) | `docs/speak-protocol.md` |
 | Find a page ID | `skills/resolve-locus.md` |
 | Propose an edit | `skills/transcribe-page.md` → `skills/verify-claim.md` |
 | Check a claim or citation | `skills/verify-claim.md` → `docs/pin-references.md` |

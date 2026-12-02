@@ -207,7 +207,7 @@ export const GENOME_SEED = {
 export const OG = {
   "meta": [
     "title: helix route and page index",
-    "version: 3",
+    "version: 4",
     "domain: helix|wiki|central-dogma|campaign",
     "scope: all",
     "governs: docs/follow-agent-contract.md"
@@ -225,6 +225,7 @@ export const OG = {
     "verify | stage | all | 1.00 | proofread, read-only, first-failing-code",
     "seal | stage | all | 1.00 | settle, lock, root-fold, receipt",
     "serve | stage | all | 1.00 | http, get, post-402, render, agent-card",
+    "speak | stage | all | 1.00 | msg/1, want, have, same, delta, a2a, p-equals-np",
     "stack | stage | all | 1.00 | wetware-stack, dna-primitive, chain-root, sequence-root, no-bases, tesseract, web, bases",
     "campaign | stage | all | 1.00 | fleet, frontier, scribe, lanes, manifest, pace, bell, popper, agora",
     "commit | stage | all | 1.00 | gate, artefact, released, strands, no-prose, self-report"
@@ -244,10 +245,11 @@ export const OG = {
     "::node [id=serve type=stage confidence=1.00 scope=all updated=2026-11-23]\n::dense\nhttp|get|post-402|render|agent-card\n::end\n::full\nLoad systems/serve-endpoint.md.\n::end\n::edges\n->[:requires] systems/serve-endpoint.md\n->[:precedes] stop\n::end\n::end",
     "::node [id=stack type=stage confidence=1.00 scope=all updated=2026-11-26]\n::dense\nprimitive=web:dna.md|sequence-root=bases-root=sha256(salt32||seq)|!=sha256(seq)|reach-by-token-id|no-bases\n::end\n::full\nLoad docs/organize-stack.md.\n::end\n::edges\n->[:requires] docs/organize-stack.md\n->[:requires] contract\n::end\n::end",
     "::node [id=campaign type=stage confidence=1.00 scope=all updated=2026-11-28]\n::dense\nfleet=bell-mission|frontier=function+compartment+exemplar-pmid|scribe=editor-key-never-role|pace=sealed-template-claims(refutes x2)|run-state=~/campaigns\n::end\n::full\nLoad campaigns/pace-frontier.md.\n::end\n::edges\n->[:requires] campaigns/pace-frontier.md\n->[:requires] contract\n->[:precedes] commit\n::end\n::end",
-    "::node [id=commit type=stage confidence=1.00 scope=all updated=2026-11-28]\n::dense\ngate=needed+predicted+corroborated+pinnable|released-only|template=cites,supports,refutes,chain-rows|scratch=plan|trace-is-never-a-pin\n::end\n::full\nLoad campaigns/commit-artefact.md.\n::end\n::edges\n->[:requires] campaigns/commit-artefact.md\n->[:requires] pins\n->[:precedes] transcribe\n::end\n::end"
+    "::node [id=commit type=stage confidence=1.00 scope=all updated=2026-11-28]\n::dense\ngate=needed+predicted+corroborated+pinnable|released-only|template=cites,supports,refutes,chain-rows|scratch=plan|trace-is-never-a-pin\n::end\n::full\nLoad campaigns/commit-artefact.md.\n::end\n::edges\n->[:requires] campaigns/commit-artefact.md\n->[:requires] pins\n->[:precedes] transcribe\n::end\n::end",
+    "::node [id=speak type=stage confidence=1.00 scope=all updated=2026-12-03]\n::dense\nmsg/1|want|have|same|refuse|edit|offer|check-not-messenger\n::end\n::full\nLoad docs/speak-protocol.md.\n::end\n::edges\n->[:requires] docs/speak-protocol.md\n->[:requires] contract\n::end\n::end"
   ],
   "nodesPost": [
     "::node [id=stop type=assertion confidence=1.00 scope=all updated=2026-11-23]\n::dense\nstop|endpoint\n::end\n::assertion\ntrigger: after [serve]\ncheck: endpoint(\"systems/serve-endpoint.md\")\non-pass: halt\non-fail: ->[:requires] contract\n::end\n::end",
-    "::node [id=__changelog type=meta confidence=1.00 scope=all updated=2026-11-23]\n::changelog\n2026-11-23|added|route and 4 pages|WET-125 prototype\n2026-11-23|note|hypothesis edges are scratch claims, not facts|traverse as leads only\n2026-11-23|added|dna: chromosome pages backed by Bases tokens|WET-132\n2026-11-24|changed|dna: sequence fixed at mint; polymerize records a print|WET-132\n2026-11-26|added|dna: printed (loop1 receipt per print) and scratch glyph (cgr1)|WET-139\n2026-11-26|added|stack map: helix over the DNA primitive; sequence-root is a chain root|WET-139\n2026-11-26|added|dna: scratch plan (tess1 plan root, machine, parts); binds by subject, sequence-root is salted|WET-139\n2026-11-28|added|campaigns/: a fleet over one frontier, its manifest and the pace metric|WET-138\n2026-11-28|added|artefact gate: released only, existing predicates, a trace is never a pin|WET-138\n2026-11-28|added|live endpoint at getwetware.xyz (endpoint/), role keys in genome.json|WET-125\n2026-11-28|changed|dna: scratch glyph (cgr1) replaced by scratch view (view1); web excised cgr1|WET-139\n2026-11-28|removed|predicates encodes, held-by, prints, view: derivable or duplicated|WET-139\n::end\n::end"
+    "::node [id=__changelog type=meta confidence=1.00 scope=all updated=2026-11-23]\n::changelog\n2026-11-23|added|route and 4 pages|WET-125 prototype\n2026-11-23|note|hypothesis edges are scratch claims, not facts|traverse as leads only\n2026-11-23|added|dna: chromosome pages backed by Bases tokens|WET-132\n2026-11-24|changed|dna: sequence fixed at mint; polymerize records a print|WET-132\n2026-11-26|added|dna: printed (loop1 receipt per print) and scratch glyph (cgr1)|WET-139\n2026-11-26|added|stack map: helix over the DNA primitive; sequence-root is a chain root|WET-139\n2026-11-26|added|dna: scratch plan (tess1 plan root, machine, parts); binds by subject, sequence-root is salted|WET-139\n2026-11-28|added|campaigns/: a fleet over one frontier, its manifest and the pace metric|WET-138\n2026-11-28|added|artefact gate: released only, existing predicates, a trace is never a pin|WET-138\n2026-11-28|added|live endpoint at getwetware.xyz (endpoint/), role keys in genome.json|WET-125\n2026-11-28|changed|dna: scratch glyph (cgr1) replaced by scratch view (view1); web excised cgr1|WET-139\n2026-11-28|removed|predicates encodes, held-by, prints, view: derivable or duplicated|WET-139\n2026-12-03|added|msg/1 protocol (want/have/same), POST /msg, ?have/?at, unknown_root|WET-169\n::end\n::end"
   ]
 } as const;

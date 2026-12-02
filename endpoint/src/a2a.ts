@@ -1,7 +1,8 @@
 // A2A v1.0 JSON-RPC binding for the endpoint (POST /a2a). It carries the same read and
 // edit skills as the HTTP routes: each SendMessage is answered by dispatching the
 // equivalent /wiki request and wrapping the HTTP result in an agent Message. No task
-// is ever created, so every answer is a Message.
+// is ever created, so every answer is a Message. A data part holding a msg/1 message is
+// answered by POST /msg, and the reply message is the answer's data part.
 import { MAX_BODY, readBody } from "./lib/x402";
 
 type Dispatch = (request: Request) => Promise<Response>;
@@ -74,6 +75,17 @@ export function askOf(message: unknown): HelixAsk | null {
     if (typeof p?.text === "string" && /^\S+:\S+$/.test(p.text.trim())) {
       return { skill: "read", id: p.text.trim() };
     }
+  }
+  return null;
+}
+
+/** A msg/1 message (docs/speak-protocol.md) carried in a data part, or null. */
+export function msgOf(message: unknown): Record<string, unknown> | null {
+  const parts = (message as { parts?: unknown })?.parts;
+  if (!Array.isArray(parts)) return null;
+  for (const p of parts as Part[]) {
+    const d = p?.data as Record<string, unknown> | undefined;
+    if (d && typeof d === "object" && !Array.isArray(d) && d.helix === "msg/1") return d;
   }
   return null;
 }
@@ -173,6 +185,24 @@ async function one(call: unknown, origin: string, dispatch: Dispatch): Promise<R
   }
 
   const message = rpc.params?.message as Message | undefined;
+  const speech = msgOf(message);
+  if (message && speech !== null) {
+    if (typeof message.taskId === "string" && message.taskId !== "") return rpcError(id, "task", "no_tasks");
+    const res = await dispatch(
+      new Request(`${origin}/msg`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(speech),
+      }),
+    );
+    const reply: Message = {
+      messageId: crypto.randomUUID(),
+      role: "ROLE_AGENT",
+      parts: [{ data: await res.json(), mediaType: "application/json" }],
+    };
+    if (typeof message.contextId === "string") reply.contextId = message.contextId;
+    return rpcResult(id, { message: reply });
+  }
   const ask = askOf(message);
   if (!message || !ask) return rpcError(id, "params", "need_helix_request");
   if (typeof message.taskId === "string" && message.taskId !== "") return rpcError(id, "task", "no_tasks");

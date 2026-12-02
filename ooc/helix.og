@@ -1,11 +1,11 @@
 ::meta
 title: helix route and page index
-version: 3
-updated: 2026-11-28
+version: 4
+updated: 2026-12-03
 domain: helix|wiki|central-dogma|campaign
 scope: all
 governs: docs/follow-agent-contract.md
-checksum: sha256:90a9601be90cb49c8351b136ed0eaa66b2bf7ead4c9a623fbcdc200186303637
+checksum: sha256:d5ec7fe61194b4f54a7d5ffadff268a26884d146897797f4c4674a4dec24785c
 ::end
 
 ::schema
@@ -24,6 +24,7 @@ transcribe | stage | all | 1.00 | 402, echo, append-only, idempotency-key
 verify | stage | all | 1.00 | proofread, read-only, first-failing-code
 seal | stage | all | 1.00 | settle, lock, root-fold, receipt
 serve | stage | all | 1.00 | http, get, post-402, render, agent-card
+speak | stage | all | 1.00 | msg/1, want, have, same, delta, a2a, p-equals-np
 stack | stage | all | 1.00 | wetware-stack, dna-primitive, chain-root, sequence-root, no-bases, tesseract, web, bases
 campaign | stage | all | 1.00 | fleet, frontier, scribe, lanes, manifest, pace, bell, popper, agora
 commit | stage | all | 1.00 | gate, artefact, released, strands, no-prose, self-report
@@ -181,6 +182,19 @@ Load campaigns/commit-artefact.md.
 ::end
 ::end
 
+::node [id=speak type=stage confidence=1.00 scope=all updated=2026-12-03]
+::dense
+msg/1|want|have|same|refuse|edit|offer|check-not-messenger
+::end
+::full
+Load docs/speak-protocol.md.
+::end
+::edges
+->[:requires] docs/speak-protocol.md
+->[:requires] contract
+::end
+::end
+
 ::node [id=hgnc:3236 type=page confidence=1.00 scope=all updated=2026-11-23]
 ::dense
 root:63d056ca76aeb4d1fa2f20d9d9beb9993b9977f2ddbbfeacb74e8b8e74656793|claims:3
@@ -255,5 +269,6 @@ on-fail: ->[:requires] contract
 2026-11-28|added|live endpoint at getwetware.xyz (endpoint/), role keys in genome.json|WET-125
 2026-11-28|changed|dna: scratch glyph (cgr1) replaced by scratch view (view1); web excised cgr1|WET-139
 2026-11-28|removed|predicates encodes, held-by, prints, view: derivable or duplicated|WET-139
+2026-12-03|added|msg/1 protocol (want/have/same), POST /msg, ?have/?at, unknown_root|WET-169
 ::end
 ::end

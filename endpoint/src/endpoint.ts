@@ -18,6 +18,7 @@ import type { Json } from "./lib/jcs";
 export { Store } from "./store";
 import { A2A_VERSION, a2a } from "./a2a";
 import { wantsJson } from "./lib/accept";
+import { MSG, answerWant, parseMsg, speak } from "./msg";
 
 type Env = {
   STORE: DurableObjectNamespace<Store>;
@@ -52,6 +53,15 @@ const handler = {
       if (request.method !== "POST") return error("bad_envelope", null, 405);
       return a2a(request, url.origin, (r) => handler.fetch(r, env));
     }
+    if (path === "/msg") {
+      if (request.method !== "POST") return error("bad_envelope", null, 405);
+      const db = store(env as never);
+      return speak(request, {
+        locus: (id) => db.locus(id),
+        dispatch: (r) => handler.fetch(r, env),
+        origin: url.origin,
+      });
+    }
     if (path === "/index") {
       if (request.method !== "GET") return error("bad_envelope", null, 400);
       const body = await store(env as never).index(url.searchParams.get("after"));
@@ -71,6 +81,9 @@ const handler = {
     const id = path.slice("/wiki/".length);
     if (!isId(id)) return error("bad_id", null, 400);
 
+    if (request.method === "GET" && (url.searchParams.has("have") || url.searchParams.has("at"))) {
+      return want(id, env, url.searchParams.get("have"), url.searchParams.get("at"));
+    }
     if (request.method === "GET") return get(id, env, request);
     if (request.method === "POST") return post(id, env, request, url);
     return error("bad_envelope", id, 400);
@@ -78,6 +91,24 @@ const handler = {
 };
 
 export default handler;
+
+const WANT_STATUS: Record<string, number> = { unknown_locus: 404, unknown_root: 409 };
+
+/** GET /wiki/{id}?have=<root>&at=<root>: the msg/1 answer to `want`, as JSON. */
+async function want(id: string, env: Env, have: string | null, at: string | null): Promise<Response> {
+  const m = { helix: MSG, type: "want", id, ...(have !== null && { have }), ...(at !== null && { at }) };
+  const reply = await speakOne(m, env);
+  const status = reply.type === "refuse" ? (WANT_STATUS[reply.code] ?? 400) : 200;
+  const headers: Record<string, string> = { "content-type": "application/json", "Helix-Content": "data" };
+  if (reply.type === "have" || reply.type === "same") headers["Helix-Root"] = reply.root;
+  return new Response(JSON.stringify(reply), { status, headers });
+}
+
+async function speakOne(m: Record<string, unknown>, env: Env) {
+  const w = parseMsg(m);
+  if (w.type !== "want") return w as Exclude<typeof w, { type: "edit" }>;
+  return answerWant(w.id, await store(env as never).locus(w.id), w.have, w.at);
+}
 
 async function get(id: string, env: Env, request: Request): Promise<Response> {
   const locus = await store(env as never).locus(id);
@@ -352,6 +383,17 @@ function agentCard(url: URL): Response {
         tags: ["wiki", "x402", "edit"],
         inputModes: ["application/json"],
         outputModes: ["text/markdown", "application/json"],
+      },
+      {
+        id: "speak",
+        name: "speak",
+        description:
+          'msg/1 (docs/speak-protocol.md). A2A: a data part { "helix": "msg/1", "type": "want", "id": <page ID>, ' +
+          '"have": <root you hold> } answers "have" with only the claims after that root, or "same"; "type": "edit" ' +
+          'with "payment" settles and answers the delta from its parent. HTTP: POST /msg, or GET /wiki/{id}?have=<root>.',
+        tags: ["wiki", "msg/1", "delta"],
+        inputModes: ["application/json"],
+        outputModes: ["application/json"],
       },
       {
         id: "verify",
