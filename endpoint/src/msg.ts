@@ -95,6 +95,9 @@ async function answerEdit(e: Edit, deps: Deps): Promise<Reply> {
   } catch {
     return refuse(e.id, "unavailable");
   }
+  if (res.status === 402 && e.payment !== undefined && typeof body?.error === "string" && /^[a-z_]+$/.test(body.error)) {
+    return refuse(e.id, body.error as Code);
+  }
   if (res.status === 402) {
     const info = (body?.extensions as Record<string, { info?: Record<string, unknown> }> | undefined)?.["helix-page"]?.info;
     if (!info) return refuse(e.id, "unavailable");
