@@ -86,7 +86,7 @@ async function answerEdit(e: Edit, deps: Deps): Promise<Reply> {
     const rna = (payment as { payload?: { rna?: { parent?: unknown } } } | null)?.payload?.rna;
     if (!rna) return refuse(e.id, "bad_envelope");
     if (typeof rna.parent === "string") parent = rna.parent;
-    headers["PAYMENT-SIGNATURE"] = typeof e.payment === "string" ? e.payment : b64json(e.payment);
+    headers["PAYMENT-SIGNATURE"] = b64json(payment as Json);
   }
   const res = await deps.dispatch(new Request(`${deps.origin}/wiki/${e.id}`, { method: "POST", headers }));
   let body: Record<string, unknown> | null = null;
