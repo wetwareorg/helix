@@ -1,0 +1,475 @@
+{
+  "schema": "pace-frontier/2",
+  "function": {
+    "top": [
+      "sensory",
+      "motor",
+      "communication",
+      "metabolic",
+      "structural",
+      "regulatory"
+    ],
+    "sub": {
+      "transport": {
+        "parent": "communication",
+        "go": "GO:0055085",
+        "go_name": "transmembrane transport"
+      },
+      "gating": {
+        "parent": "communication",
+        "go": "GO:0034220",
+        "go_name": "monoatomic ion transmembrane transport"
+      },
+      "adhesion": {
+        "parent": "structural",
+        "go": "GO:0007155",
+        "go_name": "cell adhesion"
+      },
+      "immunity": {
+        "parent": "sensory",
+        "go": "GO:0006955",
+        "go_name": "immune response"
+      },
+      "signalling": {
+        "parent": "communication",
+        "go": "GO:0007165",
+        "go_name": "signal transduction"
+      },
+      "scaffolding": {
+        "parent": "structural",
+        "go": "GO:0065003",
+        "go_name": "protein-containing complex assembly"
+      },
+      "transcription": {
+        "parent": "regulatory",
+        "go": "GO:0006355",
+        "go_name": "regulation of DNA-templated transcription"
+      },
+      "repair": {
+        "parent": "structural",
+        "go": "GO:0006281",
+        "go_name": "DNA repair"
+      },
+      "translation": {
+        "parent": "metabolic",
+        "go": "GO:0006412",
+        "go_name": "translation"
+      },
+      "motility": {
+        "parent": "motor",
+        "go": "GO:0048870",
+        "go_name": "cell motility"
+      },
+      "respiration": {
+        "parent": "metabolic",
+        "go": "GO:0045333",
+        "go_name": "cellular respiration"
+      },
+      "trafficking": {
+        "parent": "communication",
+        "go": "GO:0016192",
+        "go_name": "vesicle-mediated transport"
+      },
+      "degradation": {
+        "parent": "metabolic",
+        "go": "GO:0006508",
+        "go_name": "proteolysis"
+      },
+      "folding": {
+        "parent": "structural",
+        "go": "GO:0006457",
+        "go_name": "protein folding"
+      },
+      "secretion": {
+        "parent": "communication",
+        "go": "GO:0046903",
+        "go_name": "secretion"
+      },
+      "clotting": {
+        "parent": "structural",
+        "go": "GO:0007596",
+        "go_name": "blood coagulation"
+      },
+      "metabolism": {
+        "parent": "metabolic",
+        "go": "GO:0008152",
+        "go_name": "metabolic process"
+      },
+      "sensing": {
+        "parent": "sensory",
+        "go": "GO:0007600",
+        "go_name": "sensory perception"
+      },
+      "junction": {
+        "parent": "structural",
+        "go": "GO:0034330",
+        "go_name": "cell junction organization"
+      },
+      "hormone": {
+        "parent": "communication",
+        "go": "GO:0009725",
+        "go_name": "response to hormone"
+      },
+      "cytokine": {
+        "parent": "communication",
+        "go": "GO:0019221",
+        "go_name": "cytokine-mediated signaling pathway"
+      },
+      "matrix": {
+        "parent": "structural",
+        "go": "GO:0030198",
+        "go_name": "extracellular matrix organization"
+      },
+      "dephosphorylation": {
+        "parent": "regulatory",
+        "go": "GO:0006470",
+        "go_name": "protein dephosphorylation"
+      },
+      "switching": {
+        "parent": "regulatory",
+        "go": "GO:0007264",
+        "go_name": "small GTPase-mediated signal transduction"
+      },
+      "ubiquitination": {
+        "parent": "regulatory",
+        "go": "GO:0016567",
+        "go_name": "protein ubiquitination"
+      },
+      "autophagy": {
+        "parent": "metabolic",
+        "go": "GO:0006914",
+        "go_name": "autophagy"
+      },
+      "apoptosis": {
+        "parent": "regulatory",
+        "go": "GO:0006915",
+        "go_name": "apoptotic process"
+      },
+      "import": {
+        "parent": "communication",
+        "go": "GO:0030150",
+        "go_name": "protein import into mitochondrial matrix"
+      },
+      "splicing": {
+        "parent": "regulatory",
+        "go": "GO:0000398",
+        "go_name": "mRNA splicing, via spliceosome"
+      },
+      "chromatin": {
+        "parent": "regulatory",
+        "go": "GO:0006325",
+        "go_name": "chromatin organization"
+      },
+      "ribogenesis": {
+        "parent": "metabolic",
+        "go": "GO:0042254",
+        "go_name": "ribosome biogenesis"
+      },
+      "shuttling": {
+        "parent": "communication",
+        "go": "GO:0051169",
+        "go_name": "nuclear transport"
+      },
+      "division": {
+        "parent": "motor",
+        "go": "GO:0051301",
+        "go_name": "cell division"
+      },
+      "endocytosis": {
+        "parent": "communication",
+        "go": "GO:0006897",
+        "go_name": "endocytosis"
+      },
+      "oxidation": {
+        "parent": "metabolic",
+        "go": "GO:0006635",
+        "go_name": "fatty acid beta-oxidation"
+      },
+      "lipogenesis": {
+        "parent": "metabolic",
+        "go": "GO:0008610",
+        "go_name": "lipid biosynthetic process"
+      },
+      "neurotransmission": {
+        "parent": "communication",
+        "go": "GO:0007268",
+        "go_name": "chemical synaptic transmission"
+      },
+      "storage": {
+        "parent": "metabolic",
+        "go": "GO:0019915",
+        "go_name": "lipid storage"
+      },
+      "antigen": {
+        "parent": "sensory",
+        "go": "GO:0019882",
+        "go_name": "antigen processing and presentation"
+      }
+    }
+  },
+  "compartment": {
+    "top": [
+      "membrane",
+      "cytosol",
+      "nucleus",
+      "golgi",
+      "mitochondrion",
+      "wall",
+      "matrix"
+    ],
+    "go": {
+      "membrane": {
+        "go": "GO:0016020",
+        "go_name": "membrane"
+      },
+      "cytosol": {
+        "go": "GO:0005829",
+        "go_name": "cytosol"
+      },
+      "nucleus": {
+        "go": "GO:0005634",
+        "go_name": "nucleus"
+      },
+      "golgi": {
+        "go": "GO:0005794",
+        "go_name": "Golgi apparatus"
+      },
+      "mitochondrion": {
+        "go": "GO:0005739",
+        "go_name": "mitochondrion"
+      },
+      "wall": {
+        "go": "GO:0005618",
+        "go_name": "cell wall"
+      },
+      "matrix": {
+        "go": "GO:0031012",
+        "go_name": "extracellular matrix"
+      }
+    },
+    "sub": {
+      "cytoskeleton": {
+        "parent": "cytosol",
+        "go": "GO:0005856",
+        "go_name": "cytoskeleton"
+      },
+      "lysosome": {
+        "parent": "cytosol",
+        "go": "GO:0005764",
+        "go_name": "lysosome"
+      },
+      "endoplasmic-reticulum": {
+        "parent": "cytosol",
+        "go": "GO:0005783",
+        "go_name": "endoplasmic reticulum"
+      },
+      "extracellular": {
+        "parent": "matrix",
+        "go": "GO:0005576",
+        "go_name": "extracellular region"
+      },
+      "cilium": {
+        "parent": "membrane",
+        "go": "GO:0005929",
+        "go_name": "cilium"
+      },
+      "nucleolus": {
+        "parent": "nucleus",
+        "go": "GO:0005730",
+        "go_name": "nucleolus"
+      },
+      "nuclear-pore": {
+        "parent": "nucleus",
+        "go": "GO:0005643",
+        "go_name": "nuclear pore"
+      },
+      "centrosome": {
+        "parent": "cytosol",
+        "go": "GO:0005813",
+        "go_name": "centrosome"
+      },
+      "endosome": {
+        "parent": "cytosol",
+        "go": "GO:0005768",
+        "go_name": "endosome"
+      },
+      "peroxisome": {
+        "parent": "cytosol",
+        "go": "GO:0005777",
+        "go_name": "peroxisome"
+      },
+      "synapse": {
+        "parent": "membrane",
+        "go": "GO:0045202",
+        "go_name": "synapse"
+      },
+      "lipid-droplet": {
+        "parent": "cytosol",
+        "go": "GO:0005811",
+        "go_name": "lipid droplet"
+      }
+    }
+  },
+  "frontiers": [
+    {
+      "function": "sensory",
+      "compartment": "membrane"
+    },
+    {
+      "function": "transport",
+      "compartment": "membrane"
+    },
+    {
+      "function": "gating",
+      "compartment": "membrane"
+    },
+    {
+      "function": "adhesion",
+      "compartment": "membrane"
+    },
+    {
+      "function": "immunity",
+      "compartment": "membrane"
+    },
+    {
+      "function": "signalling",
+      "compartment": "cytosol"
+    },
+    {
+      "function": "scaffolding",
+      "compartment": "cytosol"
+    },
+    {
+      "function": "transcription",
+      "compartment": "nucleus"
+    },
+    {
+      "function": "repair",
+      "compartment": "nucleus"
+    },
+    {
+      "function": "translation",
+      "compartment": "cytosol"
+    },
+    {
+      "function": "motility",
+      "compartment": "cytoskeleton"
+    },
+    {
+      "function": "respiration",
+      "compartment": "mitochondrion"
+    },
+    {
+      "function": "trafficking",
+      "compartment": "golgi"
+    },
+    {
+      "function": "degradation",
+      "compartment": "lysosome"
+    },
+    {
+      "function": "folding",
+      "compartment": "endoplasmic-reticulum"
+    },
+    {
+      "function": "secretion",
+      "compartment": "extracellular"
+    },
+    {
+      "function": "clotting",
+      "compartment": "extracellular"
+    },
+    {
+      "function": "metabolism",
+      "compartment": "cytosol"
+    },
+    {
+      "function": "sensing",
+      "compartment": "cilium"
+    },
+    {
+      "function": "junction",
+      "compartment": "membrane"
+    },
+    {
+      "function": "hormone",
+      "compartment": "membrane"
+    },
+    {
+      "function": "cytokine",
+      "compartment": "extracellular"
+    },
+    {
+      "function": "matrix",
+      "compartment": "extracellular"
+    },
+    {
+      "function": "dephosphorylation",
+      "compartment": "cytosol"
+    },
+    {
+      "function": "switching",
+      "compartment": "cytosol"
+    },
+    {
+      "function": "ubiquitination",
+      "compartment": "cytosol"
+    },
+    {
+      "function": "autophagy",
+      "compartment": "cytosol"
+    },
+    {
+      "function": "apoptosis",
+      "compartment": "mitochondrion"
+    },
+    {
+      "function": "import",
+      "compartment": "mitochondrion"
+    },
+    {
+      "function": "splicing",
+      "compartment": "nucleus"
+    },
+    {
+      "function": "chromatin",
+      "compartment": "nucleus"
+    },
+    {
+      "function": "ribogenesis",
+      "compartment": "nucleolus"
+    },
+    {
+      "function": "shuttling",
+      "compartment": "nuclear-pore"
+    },
+    {
+      "function": "division",
+      "compartment": "centrosome"
+    },
+    {
+      "function": "endocytosis",
+      "compartment": "endosome"
+    },
+    {
+      "function": "oxidation",
+      "compartment": "peroxisome"
+    },
+    {
+      "function": "lipogenesis",
+      "compartment": "endoplasmic-reticulum"
+    },
+    {
+      "function": "neurotransmission",
+      "compartment": "synapse"
+    },
+    {
+      "function": "storage",
+      "compartment": "lipid-droplet"
+    },
+    {
+      "function": "antigen",
+      "compartment": "membrane"
+    }
+  ]
+}

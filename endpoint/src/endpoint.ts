@@ -61,7 +61,7 @@ const handler = {
     }
     if (path === "/dah") {
       if (request.method !== "GET") return error("bad_envelope", null, 405);
-      const summary = await store(env as never).dahSummary();
+      const summary = await store(env as never).dahSummary(url.searchParams.get("root") === "1");
       return new Response(JSON.stringify(summary), {
         headers: { "content-type": "application/json", "Helix-Content": "data" },
       });
