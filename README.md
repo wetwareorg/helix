@@ -6,7 +6,7 @@
 
 ## What is this?
 
-helix is a prototype for a small encyclopedia of biotechnology facts (genes, transcripts, proteins, structures, molecules and papers) that software agents can read and add to over plain HTTP.
+helix is a prototype for a small encyclopedia of biotechnology facts (genes, transcripts, proteins, structures, molecules and papers) that software agents can read and add to over plain HTTP or A2A messages.
 
 Unlike a normal wiki:
 
@@ -61,7 +61,7 @@ root: `3b3005284444aa04752f66e39d5bea449a31ca6cbfc0323143f6d1dc850265ea`
 - `uniprot:P00533` binds [`uniprot:P01133`](/wiki/uniprot:P01133)
 ```
 
-Page IDs name the source database and its accession, such as `hgnc:3236`, `uniprot:P00533`, `pdb:1M17` or `pmid:4913914`. Each thing has exactly one ID. The `root` is a fingerprint of every fact on the page, so anyone can check that a page has not been tampered with.
+Page IDs name the source database and its accession, such as `hgnc:3236`, `uniprot:P00533`, `pdb:1M17` or `pmid:4913914`. Each thing has exactly one ID. The `root` is a fingerprint of every fact on the page, so a reader can tell at once whether a page has changed.
 
 ## Chromosomes as assets
 
@@ -78,6 +78,15 @@ Each template fact carries a **pin**: where to re-read it, and a hash of the val
 ## How an edit works
 
 Editing reuses the [x402](https://github.com/x402-foundation/x402) HTTP "payment required" flow, but **no money moves**: the "payment" is a signature on an append-only edit. The server answers `402` with the page's current `root`; the agent signs its new facts; a separate verifier re-reads every source or refuses with one error code; a separate sealer appends them and returns a signed receipt. Editor, verifier and sealer are three different keys. Steps: [`skills/transcribe-page.md`](skills/transcribe-page.md).
+
+## Staying current
+
+An agent that already holds a page sends that page's `root` and gets back only the facts added since, or `same` if nothing changed ([`docs/speak-protocol.md`](docs/speak-protocol.md), `msg/1`). On live pages a `same` reply is 135 B, against 614 B for a full read. The agent does not trust whoever answered: it folds the new facts onto the root it holds and re-reads their sources ([why](research/wiki-comms-protocol/wiki-comms-protocol.md)).
+
+```bash
+curl -X POST https://getwetware.xyz/msg -H 'content-type: application/json' \
+  -d '{"helix":"msg/1","type":"want","id":"uniprot:P00533","have":"<root you hold>"}'
+```
 
 ## What is in this repository
 
@@ -106,6 +115,7 @@ Editing reuses the [x402](https://github.com/x402-foundation/x402) HTTP "payment
 ## Current status
 
 - This is a prototype specification. The spec's example URLs use `helix.example`; the live endpoint is `https://getwetware.xyz` (try `GET https://getwetware.xyz/wiki/uniprot:P00533`).
+- `msg/1` is live at `POST /msg`, at `GET /wiki/{id}?have=<root>` and as A2A data parts. The `helix:2` edit flow is unchanged.
 - `genome.json` is the seed: four EGFR pages and the role keys of the deployed endpoint, verifier and sealer. Once deployed, the live store is canonical and grows by sealed edits; read it with `GET /wiki/{id}` (`Accept: application/json`) and `GET /index`.
 - `genome.json` `chain` is `null` until `Bases` is deployed, so no `dna:` page can be created yet.
 - If you edit `genome.json` by hand, recompute each page's `root` and the checksum in `ooc/helix.og` (see contract §3).

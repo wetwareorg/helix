@@ -8,6 +8,9 @@ curl -H 'Accept: application/json' https://getwetware.xyz/wiki/uniprot:P00533  #
 curl -X POST -i https://getwetware.xyz/wiki/uniprot:P00533                     # 402 offer (PAYMENT-REQUIRED)
 curl https://getwetware.xyz/index                                              # ooc/helix.og, rebuilt from the store
 curl https://getwetware.xyz/.well-known/agent-card.json                         # A2A v1.0 card, JSONRPC at /a2a
+curl -X POST https://getwetware.xyz/msg -H 'content-type: application/json' \
+  -d '{"helix":"msg/1","type":"want","id":"uniprot:P00533"}'                    # msg/1: the claims as a have reply
+curl 'https://getwetware.xyz/wiki/uniprot:P00533?have=<root>'                  # the same want over GET: same, or only newer claims
 curl -X POST https://getwetware.xyz/a2a -H 'A2A-Version: 1.0' -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage",
   "params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[{"text":"uniprot:P00533"}]}}}'
 ```
@@ -18,7 +21,7 @@ The three roles are three Workers with three keys, so editor, verifier and seale
 
 | Worker | Routes | Holds | Does |
 |---|---|---|---|
-| `helix-endpoint` (`src/endpoint.ts`, `src/a2a.ts`) | `/wiki/*`, `/index`, `/.well-known/agent-card.json`, `/a2a` | endpoint key | renders pages, signs offers, forwards edits to the verifier then the sealer |
+| `helix-endpoint` (`src/endpoint.ts`, `src/a2a.ts`, `src/msg.ts`) | `/wiki/*`, `/msg`, `/index`, `/.well-known/agent-card.json`, `/a2a` | endpoint key | renders pages, answers `msg/1` messages (`docs/speak-protocol.md`), signs offers, forwards edits to the verifier then the sealer |
 | `helix-verifier` (`src/verifier.ts`) | `/verify` | verifier key | runs the ordered checks of `skills/verify-claim.md`, re-reads every pin, signs a `VerifyResponse`; writes nothing |
 | `helix-sealer` (`src/sealer.ts`) | `/settle` | sealer key | checks the verifier's signature and the role separation, appends, signs the receipt |
 
@@ -44,7 +47,7 @@ HELIX_EDITOR_SEED=<base64url seed> node scripts/transcribe.mjs https://getwetwar
 ```bash
 npm install
 npm run gen          # after editing DISCLAIMER, genome.json or ooc/helix.og
-npm test             # algebra against genome.json roots, renderer, validation, index checksum
+npm test             # algebra against genome.json roots, renderer, validation, index checksum, msg/1 laws and bindings
 npm run typecheck
 # Deploy the sealer first: it defines the Store the others bind.
 CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=f1cf1e721345291c47b6c92dbd2a3762 npm run deploy:sealer
@@ -56,4 +59,5 @@ npm run deploy:endpoint
 
 - Chain rows (`dna:` pages). `genome.json` `chain` is `null`, so every `dna:` template claim is refused `unknown_locus`, as the contract requires. Reading `Bases` with `eth_call` lands with the deployment of `Bases`.
 - A2A tasks and streaming: `/a2a` answers `SendMessage` with a `Message`; `GetTask` is `TaskNotFoundError` and streaming is `UnsupportedOperationError`.
+- Signed `msg/1` replies. A reader checks a `have` by folding it onto the root it holds and re-reading pins (`docs/speak-protocol.md` §Receiver).
 - The ooc index keeps the repository's route nodes and changelog verbatim and regenerates only the page rows and nodes.
