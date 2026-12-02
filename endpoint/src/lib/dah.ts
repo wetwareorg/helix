@@ -286,6 +286,93 @@ export async function dahRootStream(
   return hex(h.digest());
 }
 
+/**
+ * `dahRoot(G)` and `dahRoot(G ⊔ Δ)` in two streamed passes over `G` (one counts, one hashes), merging
+ * `Δ`'s sorted ids in as it goes, so neither graph is ever held in memory. Also returns `maxRank(G ⊔ Δ)`.
+ */
+export async function dahRootsStream(
+  vertexPages: (each?: (rank: number) => void) => AsyncIterable<string[]>,
+  edgePages: () => AsyncIterable<string[]>,
+  delta: DahState,
+): Promise<{ prevRoot: string; nextRoot: string; maxRank: number }> {
+  const extra = [Object.keys(delta.vertices).sort(), [...new Set(delta.edges)].sort()];
+  const walk = async (pages: AsyncIterable<string[]>, more: string[], prev: (id: string) => void, next: (id: string) => void) => {
+    let j = 0;
+    for await (const page of pages) {
+      for (const id of page) {
+        while (j < more.length && more[j] < id) next(more[j++]);
+        if (j < more.length && more[j] === id) j++;
+        prev(id);
+        next(id);
+      }
+    }
+    while (j < more.length) next(more[j++]);
+  };
+  let mr = maxRank(delta);
+  const counts = [[0, 0], [0, 0]];
+  await walk(vertexPages((r) => { if (r > mr) mr = r; }), extra[0], () => counts[0][0]++, () => counts[0][1]++);
+  await walk(edgePages(), extra[1], () => counts[1][0]++, () => counts[1][1]++);
+  const hp = new Sha256().update(utf8("og-dah-root/1\0"));
+  const hn = new Sha256().update(utf8("og-dah-root/1\0"));
+  const lists = [vertexPages, edgePages] as const;
+  for (let k = 0; k < 2; k++) {
+    hp.update(u32be(counts[k][0]));
+    hn.update(u32be(counts[k][1]));
+    await walk(lists[k](), extra[k], (id) => hp.update(fromHex(id)), (id) => hn.update(fromHex(id)));
+  }
+  return { prevRoot: hex(hp.digest()), nextRoot: hex(hn.digest()), maxRank: mr };
+}
+
+/**
+ * `og-dah-acc/1`: an order-independent commitment to the same vertex and edge sets as `og-dah-root/1`,
+ * which a store updates in O(|Δ|) per join instead of rehashing the graph. Each id is expanded to a
+ * 3072-bit element (12 SHA-256 blocks) and multiplied into `acc` modulo the MuHash3072 prime; set union
+ * multiplies in only the ids not already present, so the join stays associative, commutative and idempotent.
+ */
+export const ACC_P = (1n << 3072n) - 1103717n;
+const ACC_TAG = utf8("og-dah-acc/1\0");
+const ACC_LEN = 384;
+
+export type DahAcc = { acc: string; vertices: number; edges: number; max_rank: number };
+
+export function emptyAcc(): DahAcc {
+  return { acc: "1", vertices: 0, edges: 0, max_rank: 0 };
+}
+
+export function accElement(kind: "v" | "e", idHex: string): bigint {
+  const id = fromHex(idHex);
+  const tag = utf8(kind);
+  let x = 0n;
+  for (let i = 0; i < 12; i++) {
+    const d = new Sha256().update(ACC_TAG).update(tag).update(id).update(u32be(i)).digest();
+    x = (x << 256n) | BigInt("0x" + hex(d));
+  }
+  return x % ACC_P;
+}
+
+/** Folds ids the accumulator does not hold yet into it; the caller guarantees they are new. */
+export function accAdd(a: DahAcc, vertices: readonly [string, number][], edges: readonly string[]): DahAcc {
+  if (!vertices.length && !edges.length) return a;
+  let acc = BigInt("0x" + a.acc);
+  let max_rank = a.max_rank;
+  for (const [vid, rank] of vertices) {
+    acc = (acc * accElement("v", vid)) % ACC_P;
+    if (rank > max_rank) max_rank = rank;
+  }
+  for (const eid of edges) acc = (acc * accElement("e", eid)) % ACC_P;
+  return { acc: acc.toString(16), vertices: a.vertices + vertices.length, edges: a.edges + edges.length, max_rank };
+}
+
+export function dahAcc(s: DahState): DahAcc {
+  return accAdd(emptyAcc(), Object.entries(s.vertices), [...new Set(s.edges)]);
+}
+
+/** `acc_root = SHA256("og-dah-acc/1\0" || u64 |V| || u64 |E| || u64 max_rank || acc as 384 bytes BE)`. */
+export async function accRoot(a: DahAcc): Promise<string> {
+  const acc = fromHex(a.acc.padStart(ACC_LEN * 2, "0"));
+  return hex(await sha256(concat(ACC_TAG, u64be(a.vertices), u64be(a.edges), u64be(a.max_rank), acc)));
+}
+
 export async function encodeOx(
   observerTag: number,
   prev: DahState,
@@ -293,7 +380,16 @@ export async function encodeOx(
 ): Promise<{ oxHex: string; oxSha256: string; prevRoot: string; deltaRoot: string; nextRoot: string; maxRank: number }> {
   const next = joinDah(prev, delta);
   const [prevRoot, deltaRoot, nextRoot] = await Promise.all([dahRoot(prev), dahRoot(delta), dahRoot(next)]);
-  const mr = maxRank(next);
+  return encodeOxRoots(observerTag, prevRoot, deltaRoot, nextRoot, maxRank(next));
+}
+
+export async function encodeOxRoots(
+  observerTag: number,
+  prevRoot: string,
+  deltaRoot: string,
+  nextRoot: string,
+  mr: number,
+): Promise<{ oxHex: string; oxSha256: string; prevRoot: string; deltaRoot: string; nextRoot: string; maxRank: number }> {
   const raw = concat(
     u32be(DAH_VERSION),
     u32be(observerTag),
@@ -327,25 +423,34 @@ export function verifyCriticReceipt(
 
 const ZERO_HASH = "0".repeat(64);
 
-/** Project a set of Helix claims into a rank-monotone DAH delta (subject@rank 0 → claim@rank 1). */
+/**
+ * Project Helix claims into a rank-monotone DAH delta. Every claim is a `predicate` edge from its subject
+ * (rank 0) to the claim (rank 1). A claim whose object names another node also gets a rank-2 link vertex
+ * and one hyperedge `{claim@1, object} → {link@2}`: the object locus at rank 0 for an `id` object
+ * (`same-as`, `transcribed-to`, `translated-to`, `part-of`, `binds`, `cites`), or the target claim at rank 1
+ * for a `cid` object (`supports`, `refutes`). Loci shared between such links chain multi-hop paths.
+ */
 export async function claimsToDah(claims: readonly Claim[]): Promise<DahState> {
   const vertices: Record<string, number> = {};
   const edges = new Set<string>();
+  const vertex = async (id: string, rank: number, payload_hash: string) => {
+    const vid = await vertexId({ id, rank, payload_hash });
+    vertices[vid] = rank;
+    return vid;
+  };
   for (const c of claims) {
     const claimId = await cid(c);
     const claimHash = claimId.startsWith("cid:") ? claimId.slice(4) : claimId;
-    const subjVid = await vertexId({ id: c.subject, rank: 0, payload_hash: ZERO_HASH });
-    const claimVid = await vertexId({ id: claimId, rank: 1, payload_hash: claimHash });
-    vertices[subjVid] = 0;
-    vertices[claimVid] = 1;
-    edges.add(
-      await edgeId({
-        label: c.predicate,
-        sources: [subjVid],
-        targets: [claimVid],
-        proof_hash: claimHash,
-      }),
-    );
+    const subjVid = await vertex(c.subject, 0, ZERO_HASH);
+    const claimVid = await vertex(claimId, 1, claimHash);
+    edges.add(await edgeId({ label: c.predicate, sources: [subjVid], targets: [claimVid], proof_hash: claimHash }));
+    const o = c.object as Record<string, unknown>;
+    let objVid: string | null = null;
+    if (typeof o.id === "string") objVid = await vertex(o.id, 0, ZERO_HASH);
+    else if (typeof o.cid === "string" && /^cid:[0-9a-f]{64}$/.test(o.cid)) objVid = await vertex(o.cid, 1, o.cid.slice(4));
+    if (objVid === null || objVid === claimVid) continue;
+    const linkVid = await vertex(claimId, 2, claimHash);
+    edges.add(await edgeId({ label: c.predicate, sources: [claimVid, objVid].sort(), targets: [linkVid], proof_hash: claimHash }));
   }
   return { vertices, edges: [...edges].sort() };
 }

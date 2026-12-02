@@ -8,11 +8,23 @@ import {
   cid, foldRoot, isExpired, rootEmpty, type Chain, type Claim, type Genome, type Locus, type Receipt, type Roles,
 } from "./lib/model";
 import {
-  buildDah, claimsToDah, dahRootStream, emptyDah, encodeOx, joinDah, lociToDah, maxRank, verifyCriticReceipt,
-  type CriticReceipt, type DahDelta, type DahState,
+  accAdd, accRoot, buildDah, claimsToDah, dahRoot, dahRootsStream, dahRootStream, emptyAcc, encodeOxRoots, joinDah,
+  lociToDah, verifyCriticReceipt, type CriticReceipt, type DahAcc, type DahDelta, type DahState,
 } from "./lib/dah";
 
 const DAH_PAGE = 10_000;
+const ACC_KEY = "dah:acc";
+const MIGRATE_KEYS = 5000;
+const MIGRATE_LOCI = 200;
+
+/**
+ * The `og-dah-acc/1` accumulator over every `dah:v:`/`dah:e:` key, kept beside them. A store sealed before
+ * it existed builds it from the alarm: `scan` is the last key folded in so far ("" for none, null once every
+ * key is) and `reproject` the last `locus:` key re-projected through `claimsToDah` (null once every page is).
+ */
+type AccRecord = DahAcc & { scan: string | null; reproject: string | null };
+
+const covered = (rec: AccRecord, key: string) => rec.scan === null || key <= rec.scan;
 
 export type SettleInput = {
   id: string;
@@ -50,19 +62,87 @@ export class Store extends DurableObject {
       updated: new Date().toISOString().slice(0, 10),
     };
     for (const [id, locus] of Object.entries(GENOME_SEED.loci)) seed["locus:" + id] = locus;
+    seed[ACC_KEY] = { ...emptyAcc(), scan: null, reproject: null } satisfies AccRecord;
     await this.ctx.storage.put(seed);
     await this.putDahDelta(await lociToDah(GENOME_SEED.loci));
     await this.ctx.storage.put("dah:seeded", true);
   }
 
+  private async accRecord(): Promise<AccRecord> {
+    const rec = await this.ctx.storage.get<AccRecord>(ACC_KEY);
+    if (rec) return rec;
+    const fresh: AccRecord = { ...emptyAcc(), scan: "", reproject: "" };
+    await this.ctx.storage.put(ACC_KEY, fresh);
+    await this.ctx.storage.setAlarm(Date.now());
+    return fresh;
+  }
+
+  /** Writes only the keys the graph lacks, and folds those into the accumulator in the same batch: O(|Δ|). */
   private async putDahDelta(delta: DahState): Promise<void> {
-    const entries: [string, unknown][] = [
+    const rec = await this.accRecord();
+    const entries: [string, number][] = [
       ...Object.entries(delta.vertices).map(([vid, rank]): [string, number] => ["dah:v:" + vid, rank]),
       ...delta.edges.map((eid): [string, number] => ["dah:e:" + eid, 1]),
     ];
+    const have = new Set<string>();
     for (let i = 0; i < entries.length; i += 128) {
-      await this.ctx.storage.put(Object.fromEntries(entries.slice(i, i + 128)));
+      for (const k of (await this.ctx.storage.get(entries.slice(i, i + 128).map(([k]) => k))).keys()) have.add(k);
     }
+    const added = entries.filter(([k]) => !have.has(k));
+    const fold = added.filter(([k]) => covered(rec, k));
+    const next: AccRecord = {
+      ...rec,
+      ...accAdd(
+        rec,
+        fold.filter(([k]) => k.startsWith("dah:v:")).map(([k, r]): [string, number] => [k.slice(6), r]),
+        fold.filter(([k]) => k.startsWith("dah:e:")).map(([k]) => k.slice(6)),
+      ),
+    };
+    // No await between the puts, so the new keys and the accumulator land in one atomic batch.
+    const writes: Promise<void>[] = [];
+    for (let i = 0; i < added.length; i += 127) writes.push(this.ctx.storage.put(Object.fromEntries(added.slice(i, i + 127))));
+    writes.push(this.ctx.storage.put(ACC_KEY, next));
+    await Promise.all(writes);
+  }
+
+  /** One alarm's worth of building the accumulator for a store sealed before it; true while work remains. */
+  private async migrateStep(): Promise<boolean> {
+    await this.init();
+    const rec = await this.accRecord();
+    if (rec.scan !== null) {
+      const rows = await this.ctx.storage.list<number>({
+        ...(rec.scan ? { startAfter: rec.scan } : { start: "dah:e:" }),
+        end: "dah:w",
+        limit: MIGRATE_KEYS,
+      });
+      const vertices: [string, number][] = [];
+      const edges: string[] = [];
+      let last = rec.scan;
+      for (const [k, v] of rows) {
+        last = k;
+        if (k.startsWith("dah:v:")) vertices.push([k.slice(6), v]);
+        else if (k.startsWith("dah:e:")) edges.push(k.slice(6));
+      }
+      const scan = rows.size < MIGRATE_KEYS ? null : last;
+      await this.ctx.storage.put(ACC_KEY, { ...rec, ...accAdd(rec, vertices, edges), scan } satisfies AccRecord);
+    } else if (rec.reproject !== null) {
+      const rows = await this.ctx.storage.list<Locus>({
+        prefix: "locus:",
+        ...(rec.reproject ? { startAfter: rec.reproject } : {}),
+        limit: MIGRATE_LOCI,
+      });
+      let delta: DahState = { vertices: {}, edges: [] };
+      let last = rec.reproject;
+      for (const [k, locus] of rows) {
+        last = k;
+        delta = joinDah(delta, await claimsToDah(locus.claims));
+      }
+      await this.putDahDelta(delta);
+      const after = (await this.ctx.storage.get<AccRecord>(ACC_KEY))!;
+      await this.ctx.storage.put(ACC_KEY, { ...after, reproject: rows.size < MIGRATE_LOCI ? null : last } satisfies AccRecord);
+    }
+    const now = (await this.ctx.storage.get<AccRecord>(ACC_KEY))!;
+    return now.scan !== null || now.reproject !== null;
   }
 
   private async ensureDahSeeded(): Promise<void> {
@@ -141,8 +221,12 @@ export class Store extends DurableObject {
     await this.sweepAt(Date.parse(expires));
   }
 
-  /** Abandoned offers and spent nonces are dropped once their offer has expired. */
+  /** Builds the DAH accumulator a page at a time if it is behind, then drops expired offers and spent nonces. */
   async alarm(): Promise<void> {
+    if (await this.serial(() => this.migrateStep())) {
+      await this.ctx.storage.setAlarm(Date.now() + 100);
+      return;
+    }
     const now = Date.now();
     let next = Infinity;
     for (const prefix of ["offer:", "spent:"]) {
@@ -189,8 +273,12 @@ export class Store extends DurableObject {
    * Signatures, roles and key separation are checked by the sealer before this call.
    */
   async settle(input: SettleInput): Promise<SettleOutcome> {
-    // Hashing awaits between the reads and the put; chain settles so two edits never interleave.
-    const run = this.settling.then(() => this.settleOnce(input));
+    return this.serial(() => this.settleOnce(input));
+  }
+
+  /** Hashing awaits between reads and puts; settles, joins and migration steps are chained so none interleave. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.settling.then(fn);
     this.settling = run.catch(() => undefined);
     return run;
   }
@@ -282,38 +370,57 @@ export class Store extends DurableObject {
   }
 
   /**
-   * Same root as `dahRoot(await this.dahState())`, streamed in pages: one pass counts (the root
-   * length-prefixes each list), a second hashes. Only storage is awaited, so no write lands between passes.
+   * `/dah`: counts, max rank and the `og-dah-acc/1` root, read from the accumulator in O(1). `ready` is false
+   * while an older store is still building it. `full` also streams the frozen `og-dah-root/1` root, O(V + E):
+   * one pass counts (the root length-prefixes each list), a second hashes.
    */
-  async dahSummary(): Promise<{ helix: 2; root: string; vertices: number; edges: number; max_rank: number }> {
+  async dahSummary(full = false): Promise<{
+    helix: 2; acc: string; vertices: number; edges: number; max_rank: number; ready: boolean;
+    migrating?: { scan: string | null; reproject: string | null }; root?: string;
+  }> {
     await this.ensureDahSeeded();
-    let vertices = 0, edges = 0, max_rank = 0;
-    for await (const p of this.dahKeys("dah:v:", (r) => { if (r > max_rank) max_rank = r; })) vertices += p.length;
+    const rec = await this.accRecord();
+    const ready = rec.scan === null && rec.reproject === null;
+    const out = {
+      helix: 2 as const, acc: await accRoot(rec), vertices: rec.vertices, edges: rec.edges, max_rank: rec.max_rank, ready,
+      ...(ready ? {} : { migrating: { scan: rec.scan, reproject: rec.reproject } }),
+    };
+    if (!full) return out;
+    let vertices = 0, edges = 0;
+    for await (const p of this.dahKeys("dah:v:")) vertices += p.length;
     for await (const p of this.dahKeys("dah:e:")) edges += p.length;
     const root = await dahRootStream(vertices, () => this.dahKeys("dah:v:"), edges, () => this.dahKeys("dah:e:"));
-    return { helix: 2, root, vertices, edges, max_rank };
+    return { ...out, root };
   }
 
-  /** Monotone join-semilattice DAH merge (`G_next = G_prev ⊔ Δ`); no `stale_parent` lock contention. */
+  /**
+   * Monotone join-semilattice DAH merge (`G_next = G_prev ⊔ Δ`); no `stale_parent` lock contention. The
+   * accumulator moves in O(|Δ|); the frozen `og-dah-root/1` roots in `O(x)` are streamed, never held in memory.
+   */
   async dahJoin(
     delta: DahDelta,
     observerTag = 1,
     receipt?: CriticReceipt,
     allowedVkeys: readonly string[] = [],
   ): Promise<
-    | { ok: true; oxHex: string; oxSha256: string; prevRoot: string; deltaRoot: string; nextRoot: string; maxRank: number }
+    | { ok: true; oxHex: string; oxSha256: string; prevRoot: string; deltaRoot: string; nextRoot: string; maxRank: number; acc: string }
     | { ok: false; code: string }
   > {
     const built = await buildDah(delta);
     if (!built.ok) return built;
-    const prev = await this.dahState();
-    const ox = await encodeOx(observerTag, prev, built.state);
-    if (receipt) {
-      const err = verifyCriticReceipt(receipt, ox.oxHex, allowedVkeys);
-      if (err) return { ok: false, code: err };
-    }
-    await this.putDahDelta(built.state);
-    return { ok: true, ...ox };
+    await this.ensureDahSeeded();
+    return this.serial(async () => {
+      const { prevRoot, nextRoot, maxRank } = await dahRootsStream(
+        (each) => this.dahKeys("dah:v:", each), () => this.dahKeys("dah:e:"), built.state,
+      );
+      const ox = await encodeOxRoots(observerTag, prevRoot, await dahRoot(built.state), nextRoot, maxRank);
+      if (receipt) {
+        const err = verifyCriticReceipt(receipt, ox.oxHex, allowedVkeys);
+        if (err) return { ok: false as const, code: err };
+      }
+      await this.putDahDelta(built.state);
+      return { ok: true as const, ...ox, acc: await accRoot((await this.ctx.storage.get<AccRecord>(ACC_KEY))!) };
+    });
   }
 }
 
