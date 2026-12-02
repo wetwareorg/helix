@@ -5,7 +5,7 @@ updated: 2026-12-03
 domain: helix|wiki|central-dogma|campaign
 scope: all
 governs: docs/follow-agent-contract.md
-checksum: sha256:d5ec7fe61194b4f54a7d5ffadff268a26884d146897797f4c4674a4dec24785c
+checksum: sha256:bc75c5b5ad936c78e4f7ec2e71739322282db365009e4edc8a7af5dda6e04cde
 ::end
 
 ::schema
@@ -270,5 +270,6 @@ on-fail: ->[:requires] contract
 2026-11-28|changed|dna: scratch glyph (cgr1) replaced by scratch view (view1); web excised cgr1|WET-139
 2026-11-28|removed|predicates encodes, held-by, prints, view: derivable or duplicated|WET-139
 2026-12-03|added|msg/1 protocol (want/have/same), POST /msg, ?have/?at, unknown_root|WET-169
+2026-12-03|removed|docs: removed restating nodes (subfrontier tables now only in frontiers.json, three restating diagrams, README glossary)|MCHU-91
 ::end
 ::end

@@ -56,21 +56,6 @@ lookup result:
 
 The UniProt pattern is `^([OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9]([A-Z][A-Z0-9]{2}[0-9]){1,2})$`. Some gene symbols also fit it (`P2RY12`, `B3GAT1`). So recogniser 5 looks up the input both as a UniProt accession and as an HGNC symbol: exactly one hit is the answer, zero or two hits are `unresolved`. Recognisers 1, 2, 4, 6 and 8 check only shape and make no network call; `skills/verify-claim.md` step 4 confirms existence when a page is created. A token id longer than 128 bits is `bad_id`. `rna:` and `aas:` are reserved and return `bad_id`. The result is then looked up in `genome.json`: a resolved ID with no locus is `unknown_locus` to readers, not a resolver failure.
 
-```mermaid { type: notebook.cell }
-stateDiagram-v2
-    [*] --> Shape
-    Shape --> Id: recogniser 1, 2, 4, 6 or 8
-    Shape --> Lookup: recogniser 3, 5 or 7
-    Shape --> BadId: recogniser 9
-    Lookup --> Id: exactly one hit
-    Lookup --> Unresolved: zero or many
-    Lookup --> Unavailable: no answer
-    Id --> [*]
-    BadId --> [*]
-    Unresolved --> [*]
-    Unavailable --> [*]
-```
-
 Example: `EGFR` → `hgnc:3236`. The protein page `uniprot:P00533` is reached by following `same-as`, `transcribed-to` and `translated-to` claims in `genome.json`.
 
 ## Falsification

@@ -243,7 +243,7 @@ Anyone may `GET` a page or the index; reading needs no role.
 
 Keys attribute work and gate which process may settle. Under P = NP they prove nothing about content; a receiver checks content itself (`docs/speak-protocol.md` §Receiver).
 
-Endpoint, verifier, sealer, reader and oracle keys are listed in `genome.json` `roles`. Listing is the only way to gain a role. With an empty list, nothing settles (`no_role`). Every receipt records the editor, verifier and sealer keys, so role separation can be checked later. The endpoint publishes `read`, `edit`, `verify`, `seal` and `attest` as A2A v1.0.1 skills in its Agent Card. ACP (`i-am-bee/acp`) was merged into A2A and is cited as the seed only.
+Endpoint, verifier, sealer, reader and oracle keys are listed in `genome.json` `roles`. Listing is the only way to gain a role. With an empty list, nothing settles (`no_role`). Every receipt records the editor, verifier and sealer keys, so role separation can be checked later. The endpoint's A2A Agent Card and its skills are in `systems/serve-endpoint.md`.
 
 ## §8 Predicates
 

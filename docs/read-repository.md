@@ -43,25 +43,6 @@ Read `DISCLAIMER` before any node. Then take the first row that covers the task 
 | Traverse without reading prose | `ooc/helix.og` |
 | Anything else, or a conflict | `docs/follow-agent-contract.md` |
 
-## Reading order
-
-```mermaid { type: notebook.cell }
-flowchart LR
-    D[DISCLAIMER] --> R[read-repository]
-    R --> C[follow-agent-contract]
-    C --> P[pin-references]
-    C --> L[resolve-locus]
-    L --> T[transcribe-page]
-    T --> V[verify-claim]
-    P --> V
-    V --> S[seal-page]
-    S --> E[serve-endpoint]
-    C --> E
-    C --> M[campaigns/pace-frontier]
-    M --> A[campaigns/commit-artefact]
-    A --> P
-```
-
 ## Licence
 
 MIT, see `LICENSE`. Seeds are cited where used, not vendored.

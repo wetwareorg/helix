@@ -50,73 +50,14 @@ Pmid         = ^pmid:[1-9][0-9]*$
 
 ### Subfrontiers (`pace-frontier/2`)
 
-The six functions and seven compartments stay the top level. A manifest may instead name a finer token from the tables below; each maps to exactly one top-level parent and one Gene Ontology anchor (biological process for a function, cellular component for a compartment). [`frontiers.json`](frontiers.json) is the machine-readable copy of these tables and the registered frontiers, versioned by its `schema`.
+The six functions and seven compartments stay the top level. A manifest may instead name a finer token; each maps to exactly one top-level parent and one Gene Ontology anchor (biological process for a function, cellular component for a compartment). [`frontiers.json`](frontiers.json) is the only copy of the subfrontier tokens, their parents and GO anchors, and the registered frontiers, versioned by its `schema`.
 
 ```text { type: notebook.cell }
-Function     = TopFunction | SubFunction        ; SubFunction ∈ the table below, resolved to its parent
-Compartment  = TopCompartment | SubCompartment  ; SubCompartment ∈ the table below, resolved to its parent
+Function     = TopFunction | SubFunction        ; SubFunction ∈ `frontiers.json` function.sub, resolved to its parent
+Compartment  = TopCompartment | SubCompartment  ; SubCompartment ∈ `frontiers.json` compartment.sub, resolved to its parent
 ```
 
-A token is resolved by exact, case-sensitive lookup: first in the top-level enum, then in the subfrontier table. A manifest whose `function` or `compartment` is in neither is refused with `off_frontier` before its exemplar is read, so validation is deterministic and needs no network. A new subfrontier is added to both this file and `frontiers.json` in one edit, never introduced by a runner.
-
-Top-level compartments are anchored as `membrane` GO:0016020, `cytosol` GO:0005829, `nucleus` GO:0005634, `golgi` GO:0005794, `mitochondrion` GO:0005739, `wall` GO:0005618 and `matrix` GO:0031012. A subcompartment's parent is the top-level compartment it lies in or faces: organelles of the cytoplasm resolve to `cytosol`, the secreted space to `matrix`.
-
-| Subfunction | Function | GO biological process |
-|---|---|---|
-| `transport` | `communication` | GO:0055085 transmembrane transport |
-| `gating` | `communication` | GO:0034220 monoatomic ion transmembrane transport |
-| `adhesion` | `structural` | GO:0007155 cell adhesion |
-| `immunity` | `sensory` | GO:0006955 immune response |
-| `signalling` | `communication` | GO:0007165 signal transduction |
-| `scaffolding` | `structural` | GO:0065003 protein-containing complex assembly |
-| `transcription` | `regulatory` | GO:0006355 regulation of DNA-templated transcription |
-| `repair` | `structural` | GO:0006281 DNA repair |
-| `translation` | `metabolic` | GO:0006412 translation |
-| `motility` | `motor` | GO:0048870 cell motility |
-| `respiration` | `metabolic` | GO:0045333 cellular respiration |
-| `trafficking` | `communication` | GO:0016192 vesicle-mediated transport |
-| `degradation` | `metabolic` | GO:0006508 proteolysis |
-| `folding` | `structural` | GO:0006457 protein folding |
-| `secretion` | `communication` | GO:0046903 secretion |
-| `clotting` | `structural` | GO:0007596 blood coagulation |
-| `metabolism` | `metabolic` | GO:0008152 metabolic process |
-| `sensing` | `sensory` | GO:0007600 sensory perception |
-| `junction` | `structural` | GO:0034330 cell junction organization |
-| `hormone` | `communication` | GO:0009725 response to hormone |
-| `cytokine` | `communication` | GO:0019221 cytokine-mediated signaling pathway |
-| `matrix` | `structural` | GO:0030198 extracellular matrix organization |
-| `dephosphorylation` | `regulatory` | GO:0006470 protein dephosphorylation |
-| `switching` | `regulatory` | GO:0007264 small GTPase-mediated signal transduction |
-| `ubiquitination` | `regulatory` | GO:0016567 protein ubiquitination |
-| `autophagy` | `metabolic` | GO:0006914 autophagy |
-| `apoptosis` | `regulatory` | GO:0006915 apoptotic process |
-| `import` | `communication` | GO:0030150 protein import into mitochondrial matrix |
-| `splicing` | `regulatory` | GO:0000398 mRNA splicing, via spliceosome |
-| `chromatin` | `regulatory` | GO:0006325 chromatin organization |
-| `ribogenesis` | `metabolic` | GO:0042254 ribosome biogenesis |
-| `shuttling` | `communication` | GO:0051169 nuclear transport |
-| `division` | `motor` | GO:0051301 cell division |
-| `endocytosis` | `communication` | GO:0006897 endocytosis |
-| `oxidation` | `metabolic` | GO:0006635 fatty acid beta-oxidation |
-| `lipogenesis` | `metabolic` | GO:0008610 lipid biosynthetic process |
-| `neurotransmission` | `communication` | GO:0007268 chemical synaptic transmission |
-| `storage` | `metabolic` | GO:0019915 lipid storage |
-| `antigen` | `sensory` | GO:0019882 antigen processing and presentation |
-
-| Subcompartment | Compartment | GO cellular component |
-|---|---|---|
-| `cytoskeleton` | `cytosol` | GO:0005856 cytoskeleton |
-| `lysosome` | `cytosol` | GO:0005764 lysosome |
-| `endoplasmic-reticulum` | `cytosol` | GO:0005783 endoplasmic reticulum |
-| `extracellular` | `matrix` | GO:0005576 extracellular region |
-| `cilium` | `membrane` | GO:0005929 cilium |
-| `nucleolus` | `nucleus` | GO:0005730 nucleolus |
-| `nuclear-pore` | `nucleus` | GO:0005643 nuclear pore |
-| `centrosome` | `cytosol` | GO:0005813 centrosome |
-| `endosome` | `cytosol` | GO:0005768 endosome |
-| `peroxisome` | `cytosol` | GO:0005777 peroxisome |
-| `synapse` | `membrane` | GO:0045202 synapse |
-| `lipid-droplet` | `cytosol` | GO:0005811 lipid droplet |
+A token is resolved by exact, case-sensitive lookup: first in the top-level enum, then in `frontiers.json` `sub`. A manifest whose `function` or `compartment` is in neither is refused with `off_frontier` before its exemplar is read, so validation is deterministic and needs no network. A new subfrontier is added to `frontiers.json` only, never introduced by a runner.
 
 The exemplar is one published construct that already does the function in that compartment: a programmable receptor at the membrane, a molecular recorder in the nucleus, a typable transporter through the Golgi. It is a `pmid:` page here, so the first act of a campaign is to create or read that page, and the frontier is thereby checkable: a campaign whose exemplar is unresolvable at its authority is refused with `off_frontier` before any lane starts.
 

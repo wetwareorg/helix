@@ -81,20 +81,6 @@ fail(code) = { success: false, errorReason: code, transaction: "", network: "hel
 root(empty) = 9e870b27ebdb0df84bcb5d4391a72e17b5eccfb75af047d179523fd285672799
 ```
 
-```mermaid { type: notebook.cell }
-sequenceDiagram
-    participant E as editor
-    participant W as wiki
-    participant V as verifier
-    participant S as sealer
-    E->>W: POST /wiki/{id} + PAYMENT-SIGNATURE
-    W->>V: /verify
-    V-->>W: signed VerifyResponse
-    W->>S: /settle
-    S-->>W: receipt, new root
-    W-->>E: 200 page + PAYMENT-RESPONSE
-```
-
 ## Falsification
 
 - Retrying a settled key with the same RNA changes the root or returns an error.
