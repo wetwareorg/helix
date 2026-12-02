@@ -175,7 +175,7 @@ stateDiagram-v2
 2. RNA reaches DNA only through `/verify` then `/settle`.
 3. Protein → DNA is refused with `reverse_flow`: an `append` claim may not carry any field outside §1, such as `root`, `markdown` or `rendered`. Because no field holds free text (§1), rendered prose has nowhere to go.
 4. Nothing deletes or rewrites a claim. A wrong claim gets a template `refutes` claim. A refutation is **counted** unless a counted refutation with equal or higher `read` targets it. A claim can only target earlier claims, so one pass from the last claim to the first decides this. A counted refutation at `fulltext-claim-checked` or above makes its target render as refuted; a lower one makes it disputed.
-5. Every arrow above is also a `msg/1` message (`docs/speak-protocol.md`): a reader sends `want` with the root it holds and gets `have`, only the claims after it, or `same`. An edit's answer is the `have` delta from its parent. The message laws are this section's prefix order read as a protocol.
+5. A reader holding a prefix asks for only the claims after it (`msg/1`, `docs/speak-protocol.md`).
 6. A page with no locus is created by an edit whose `parent` is `root(empty)` and whose `append` holds a template `label`, after its authority confirms the ID exists.
 
 ## §5 Refusal codes
@@ -241,7 +241,7 @@ Anyone may `GET` a page or the index; reading needs no role.
 | verifier | sign a `VerifyResponse` | write anything, or verify its own edit |
 | sealer | run `/settle` with a verifier signature | settle without one, or settle an edit it verified or wrote |
 
-Under `msg/1` a receiver accepts content on its own check (fold the suffix onto a root it holds, re-read the pins it acts on), never on who sent it. Keys attribute work and gate which process may settle; they are not evidence that a claim is true (`docs/speak-protocol.md` §P = NP).
+Keys attribute work and gate which process may settle. Under P = NP they prove nothing about content; a receiver checks content itself (`docs/speak-protocol.md` §Receiver).
 
 Endpoint, verifier, sealer, reader and oracle keys are listed in `genome.json` `roles`. Listing is the only way to gain a role. With an empty list, nothing settles (`no_role`). Every receipt records the editor, verifier and sealer keys, so role separation can be checked later. The endpoint publishes `read`, `edit`, `verify`, `seal` and `attest` as A2A v1.0.1 skills in its Agent Card. ACP (`i-am-bee/acp`) was merged into A2A and is cited as the seed only.
 
