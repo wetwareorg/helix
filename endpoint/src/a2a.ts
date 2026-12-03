@@ -93,8 +93,7 @@ export function msgOf(message: unknown): unknown {
     const matches = (m: unknown) => version ? messageVersion(m) === version : messageVersion(m) !== undefined;
     return Array.isArray(d) ? d.some(matches) : matches(d);
   };
-  return data.find((d) => contains(d, MSG)) ?? data.find((d) => contains(d)) ??
-    data.find((d) => Array.isArray(d)) ?? null;
+  return data.find((d) => contains(d, MSG)) ?? data.find((d) => contains(d)) ?? null;
 }
 
 const KEEP = ["Helix-Root", "Helix-Renderer", "Helix-Disclaimer", "Helix-Content", "Retry-After"];

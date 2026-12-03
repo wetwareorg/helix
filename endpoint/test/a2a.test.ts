@@ -41,6 +41,16 @@ describe("A2A JSON-RPC binding", () => {
     expect(seen.at(-1)!.headers.get("PAYMENT-SIGNATURE")).toBe("eyJ4IjoxfQ==");
   });
 
+  it("ignores unrelated array parts when dispatching wiki reads and edits", async () => {
+    const page = "hgnc:3236";
+    for (const [part, method] of [[{ text: page }, "GET"], [{ data: { skill: "edit", id: page } }, "POST"]] as const) {
+      const message = { parts: [{ data: ["context"] }, part] };
+      await a2a(rpc("SendMessage", { message }), "https://getwetware.xyz", dispatch);
+      expect(seen.at(-1)?.url).toBe(`https://getwetware.xyz/wiki/${page}`);
+      expect(seen.at(-1)?.method).toBe(method);
+    }
+  });
+
   it("uses the x402 encoder for a large UTF-8 payment", async () => {
     const payment = { note: "α".repeat(66_000) };
     const ask = askOf({ parts: [{ data: { skill: "edit", id: "pdb:1M17", payment } }] });
