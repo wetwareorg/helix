@@ -60,14 +60,14 @@ and its payload is BLAKE3-256 of RFC 8785 canonical JSON
 challenge's minimum. Challenges expire and are consumed once after valid work.
 Issuance is anonymous and has no shared quota. Each page scope keeps at most
 1,024 outstanding challenges for 60 seconds, evicting the oldest on overflow.
-Hashcash limits append admission; any per-client throttling is a deployment-time edge policy.
+Hashcash is a classical anti-spam throttle, not a `P == NP` security boundary; under `P == NP`, only the server-issued random nonce survives as a one-time slot, and any rate-limiting or quota enforcement is a deployment-time edge/channel policy.
 The optional `delta` binds the full graph projection of the request, not a
 required parent head. A joined reply returns the actual missing delta root and
 a 108-byte step. Template submissions are `pending` until their claims are visible
 through a read; a pending response is not proof of promotion. On an existing page,
 valid scratch claims in a mixed submission join before template verification.
 The pending reply follows a durable outbox write. The outbox holds at most
-128 pending jobs. At capacity, a template-only submission is refused with
+128 pending jobs and checks canonical job equality on `delta` collisions (`collision`). At capacity, a template-only submission is refused with
 `promotion_full`; a mixed submission with committed scratch returns `joined`
 for the scratch and `promotion: "promotion_full"` for the unqueued template. An alarm
 retries unavailable authority paths with one-, two-, and four-minute backoff,
@@ -80,7 +80,7 @@ not promote the template.
 Send `append` with `delta: { vertices, edges }` and a page-scoped stamp over
 the git/1 delta root. Vertices carry `id`, `payload`, `rank`, and `vid`;
 edges carry `eid`, `label`, `proof`, `src`, and `tgt`. The receiver checks
-the declared IDs and applies D1–D6 against its current graph. A raw graph
+the declared IDs and applies D1–D6 (including both vertex and edge collision checks) against its current graph. A raw graph
 starts empty and uses a `git:` ID with 1–32 lowercase letters, digits,
 underscores, or hyphens after the colon. This keeps raw graphs separate
 from claim loci. Its head
@@ -90,16 +90,16 @@ Raw vertices are not interpreted or rendered as claims.
 ## Flat ports
 
 Send `append` with `edge: { src, dst, out, iface, combine }` and a page-scoped
-stamp whose payload is the catalog port/1 edge ID. The receiver unions valid
-edges for the `(id, iface)` cut and returns `port { result: { edge, root } }`
+stamp whose payload is the catalog port/1 edge ID. The receiver routes joins through the private sealer, unions valid
+edges for the `(id, iface)` cut, and returns `port { result: { edge, root } }`
 with the edge ID and joined head, or a refusal. Incompatible combines or a
 multi-edge `none`/`id` cut produce no new head. Refused edges are not stored.
 
-The private sealer validates every pin in `PORT_PINS` as canonical `web1` (`bad_weight` on opaque non-`web1` bytes), evaluates `applyStage(pin, srcLevels)` in Q30 integer arithmetic from `PORT_SRC_LEVELS` (falling back to precomputed `PORT_LEVELS` only for historical fixtures), enforces receiver-declared `PORT_COMBINE` (`combine_conflict` on first-writer hijack), and scopes `max` to receiver-enumerated `PORT_TRUST_CONE` (`unpinned` on untrusted sources). Untrusted mirror-advertised blobs (`PORT_CANDIDATES`) are discovery-only and are never auto-enrolled into `PORT_PINS`. Neither levels nor weights travel in the request or reply.
+The private sealer validates every pin in `PORT_PINS` as canonical `web1` before stage evaluation (`root_mismatch` on digest mismatch, `bad_weight` on opaque non-`web1` bytes), evaluates `applyStageUnpacked(pin, srcLevels)` in Q30 integer arithmetic from `PORT_SRC_LEVELS` (keyed by `edge_id` or `edge.src`, falling back to precomputed `PORT_LEVELS` only for historical fixtures), enforces receiver-declared `PORT_COMBINE` (`combine_conflict` on first-writer hijack), and fails closed on `max` cuts unless `PORT_TRUST_CONE` is configured (`unpinned` on missing cone or untrusted sources). Untrusted mirror-advertised blobs (`PORT_CANDIDATES`) are discovery-only and are never auto-enrolled into `PORT_PINS`. Neither levels nor weights travel in the request or reply.
 
 ## Relays, offline netmaps, and netcheck (`netmap/1`)
 
-Control/discovery (`index` and `netmap/1`) is decoupled from data transfer. NAT-ed reactors fall back through graded tiers (`direct < peer < blind`) using untrusted blind HTTP/WS relays (`fetchGraphWithFallback`), caching the latest key-free `netmap/1` offline (`NetMapCache`) so peer sync continues when the primary origin is unreachable. Every relayed graph is P17-verified via BLAKE3 trie proofs, and `netcheck` probes independent mirrors to detect stale `same`-suppression.
+Control/discovery (`index` and `netmap/1`) is decoupled from data transfer. NAT-ed reactors fall back through graded tiers (`direct < peer < blind`) using untrusted blind HTTP/WS relays (`fetchGraphWithFallback`), caching the latest key-free `netmap/1` offline (`NetMapCache`) so peer sync continues when the primary origin is unreachable. Relayed graphs are verified via BLAKE3 trie proofs and, under `P == NP` (`minIndependentPaths >= 2`), cross-checked for byte-identical canonical graph agreement across distinct origins; `netcheck` probes independent mirrors with timeouts and Merkle-verified replies to detect stale `same`-suppression.
 
 ## Migration
 

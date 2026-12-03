@@ -1,6 +1,6 @@
 import { blake3 } from "@noble/hashes/blake3.js";
 import { hex, utf8 } from "./bytes";
-import { root, vid, type Edge, type Graph, type Vertex } from "./git";
+import { GitRefusal, root, vid, type Edge, type Graph, type Vertex } from "./git";
 import { jcs, type Json } from "./jcs";
 import { cid, claimShapeError, predicateError, type Claim, type Code } from "./model";
 
@@ -65,8 +65,14 @@ export async function checkClaims(id: string, additions: unknown[], prior: Claim
   return null;
 }
 
-export function unionClaims(left: Claim[], right: Claim[]): Claim[] {
-  const claims = new Map<string, Claim>();
-  for (const claim of [...left, ...right]) claims.set(claimPayload(claim), claim);
-  return [...claims.keys()].sort().map(key => claims.get(key)!);
+export function unionClaims(left: Claim[], right: Claim[], payloadOf: (claim: Claim) => string = claimPayload): Claim[] {
+  const claims = new Map<string, { claim: Claim; canonical: string }>();
+  for (const claim of [...left, ...right]) {
+    const key = payloadOf(claim);
+    const canonical = jcs(claim as unknown as Json);
+    const prior = claims.get(key);
+    if (prior && prior.canonical !== canonical) throw new GitRefusal("collision");
+    if (!prior) claims.set(key, { claim, canonical });
+  }
+  return [...claims.keys()].sort().map(key => claims.get(key)!.claim);
 }

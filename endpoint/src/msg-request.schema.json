@@ -190,7 +190,7 @@
           "properties": {
             "helix": { "const": "msg/1" },
             "type": { "const": "append" },
-            "id": { "type": "string", "pattern": "^git:[a-z0-9_-]{1,32}(?![\\s\\S])$" },
+            "id": { "type": "string", "pattern": "^git:[a-z0-9_-]{1,32}$" },
             "delta": { "$ref": "#/$defs/gitGraph" },
             "stamp": { "$ref": "#/$defs/stamp" }
           },
@@ -230,7 +230,7 @@
           "items": {
             "type": "object",
             "properties": {
-              "id": { "type": "string", "pattern": "^[A-Za-z0-9_.:/-]{1,128}(?![\\s\\S])$" },
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9_.:/-]{1,128}$" },
               "payload": { "$ref": "#/$defs/hash" },
               "rank": { "$ref": "#/$defs/gitRank" },
               "vid": { "$ref": "#/$defs/hash" }
@@ -380,7 +380,14 @@
                 "type": "string"
               },
               "read": {
-                "type": "string"
+                "enum": [
+                  "unread",
+                  "metadata-only",
+                  "abstract-read",
+                  "fulltext-claim-checked",
+                  "second-read",
+                  "human-oracle"
+                ]
               },
               "sig": {
                 "type": "string"
@@ -393,6 +400,7 @@
             ],
             "additionalProperties": false
           },
+          "minItems": 1,
           "maxItems": 4
         }
       },

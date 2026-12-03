@@ -7,8 +7,8 @@ import { eid, root, vid } from "./lib/git";
 import { isId, type Code } from "./lib/model";
 import { portId } from "./lib/port";
 import { RENDERER, render } from "./lib/render";
-import { challengeStore, portStore, promotionStore, store, type Env as StoreEnv, type JoinResult } from "./store";
-import { MSG, msgResponse, parseMsg, refuse, speak, type Append, type GraphAppend, type PortAppend, type Reply } from "./msg";
+import { challengeStore, promotionStore, store, type Env as StoreEnv, type JoinResult, type PortResult } from "./store";
+import { encodeMsgJson, MSG, msgResponse, parseMsg, refuse, speak, type Append, type GraphAppend, type PortAppend, type Reply } from "./msg";
 import msgRequestSchema from "./msg-request.schema.json";
 import msgReplySchema from "./msg-reply.schema.json";
 
@@ -95,7 +95,7 @@ async function append(message: Append, env: Env): Promise<Reply> {
       delta = root(project(templates));
     }
     const queued = await promotionStore(env).enqueuePromotion({ id, claims: templates, delta });
-    if (queued) return scratchResult
+    if (queued) return scratchResult && queued === "promotion_full"
       ? { helix: MSG, type: "joined", id, result: scratchResult, promotion: queued }
       : refuse(id, queued);
     return { helix: MSG, type: "pending", id, delta: commitment };
@@ -108,7 +108,10 @@ async function append(message: Append, env: Env): Promise<Reply> {
 async function appendPort({ id, edge, stamp }: PortAppend, env: Env): Promise<Reply> {
   const code = await challengeStore(env, id).admit(id, portId(edge), stamp);
   if (code) return refuse(id, code);
-  const result = await portStore(env, id, edge.iface).portJoin(edge);
+  const response = await env.SEALER.fetch("https://sealer.invalid/port-join", {
+    method: "POST", body: JSON.stringify({ id, edge }),
+  });
+  const result: PortResult = await response.json();
   return "code" in result ? refuse(id, result.code) : { helix: MSG, type: "port", id, result };
 }
 
@@ -121,7 +124,10 @@ async function appendGraph({ id, delta, stamp }: GraphAppend, env: Env): Promise
   if (code) return refuse(id, code);
   if (delta.vertices.some(vertex => vid(vertex) !== vertex.vid) || delta.edges.some(edge => eid(edge) !== edge.eid))
     return refuse(id, "root_mismatch");
-  const result = await store(env).graphJoin(id, graph);
+  const response = await env.SEALER.fetch("https://sealer.invalid/graph-join", {
+    method: "POST", body: encodeMsgJson({ id, graph }),
+  });
+  const result: JoinResult = await response.json();
   return "code" in result ? refuse(id, result.code) : { helix: MSG, type: "joined", id, result };
 }
 

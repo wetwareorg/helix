@@ -183,12 +183,20 @@ export function stripVersion(s: string): string {
   return s.replace(/\.[0-9]+$/, "");
 }
 
+const RECORD_TARGET_NS: Record<string, Record<string, string>> = {
+  hgnc: { "same-as": "ensembl" },
+  ensembl: { "transcribed-to": "ensembl", "translated-to": "uniprot" },
+};
+
 /** binds(c): does the pinned value state the claim's object? */
 export function binds(c: Claim, value: Json): boolean {
   if ("lit" in c.object) return litOf(value) === c.object.lit;
   if ("id" in c.object) {
     const got = litOf(value);
-    return got !== null && stripVersion(got) === splitId(c.object.id)[1];
+    const [objNs, objRef] = splitId(c.object.id);
+    const expectedNs = RECORD_TARGET_NS[namespaceOf(c.subject)]?.[c.predicate];
+    if (expectedNs && objNs !== expectedNs) return false;
+    return got !== null && stripVersion(got) === objRef;
   }
   return false;
 }

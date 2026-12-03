@@ -682,5 +682,113 @@ describe("git/1 and bit/1 endpoint integration", () => {
       return Response.json(reply);
     } };
     await expect(reconcile(id, seed, [a, corrupt])).rejects.toThrow("root_mismatch");
+
+    // With 3 independent mirrors, 2 honest mirrors still converge when 1 fails.
+    const c = mirror("c");
+    const offline = { ...c, fetch: async () => new Response("down", { status: 503 }) };
+    expect((await reconcile(id, seed, [a, b, offline])).missing).toEqual([scratch("1888")]);
+
+    // Branch walk requests are capped to prevent exponential DoS from malicious mirrors.
+    await expect(reconcile(id, seed, [a, b], { maxBranches: 1 })).rejects.toThrow("too_large");
+  });
+
+  it("promotes paper-backed refutes claims, returns unknown_locus on missing new labels, and refuses promotion delta collisions", async () => {
+    const { cid } = await import("../src/lib/model");
+    const { checkPins } = await import("../src/lib/verify");
+    const a = mirror("a");
+    const existing = (await a.locus()).claims;
+    const targetCid = await cid(existing[1]);
+    const pmid = "4913914";
+    const paperUrl = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:${pmid}%20AND%20SRC:MED&format=json&resultType=core`;
+    const refutation: Claim = {
+      subject: id,
+      predicate: "refutes",
+      object: { cid: targetCid },
+      strand: "template",
+      read: "fulltext-claim-checked",
+      pin: {
+        source: "pmid",
+        release: "test",
+        url: paperUrl,
+        field: "/resultList/result/0/pmid",
+        digest: await pinDigest(pmid),
+      },
+    };
+    const source = vi.fn(async (reqUrl: string) => {
+      const target = new URL(reqUrl).searchParams.get("url")!;
+      if (target === paperUrl) {
+        return Response.json({ resultList: { result: [{ pmid, isOpenAccess: "Y", pubTypeList: { pubType: ["Journal Article"] } }] } });
+      }
+      if (target.includes("openalex")) return Response.json({ is_retracted: false });
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", source);
+    try {
+      expect(await a.append([refutation])).toMatchObject({ type: "pending" });
+      await a.promotion().db.alarm();
+      expect((await a.locus()).claims).toContainEqual(refutation);
+      const rendered = await (await a.fetch(new Request(new URL("/wiki/" + id, a.url)))).text();
+      expect(rendered).toContain("## Refuted");
+
+      // Missing label pin on a new page returns unknown_locus.
+      const missingLabel: Claim = {
+        subject: "hgnc:9999999",
+        predicate: "label",
+        object: { lit: "Missing" },
+        strand: "template",
+        read: "fulltext-claim-checked",
+        pin: {
+          source: "hgnc",
+          release: "test",
+          url: "https://rest.genenames.org/fetch/hgnc_id/9999999",
+          field: "/response/docs/0/name",
+          digest: await pinDigest("Missing"),
+        },
+      };
+      expect(await checkPins([missingLabel], "https://p1.example/r,https://p2.example/r", true)).toBe("unknown_locus");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    // Promotion outbox refuses colliding jobs sharing a delta root.
+    const outbox = a.storeEnv.STORE.get("promotions");
+    const delta = "ab".repeat(32);
+    expect(await outbox.enqueuePromotion({ id, claims: [refutation], delta })).toBeNull();
+    expect(await outbox.enqueuePromotion({ id, claims: [refutation], delta })).toBeNull();
+    expect(await outbox.enqueuePromotion({ id, claims: [scratch("7777")], delta })).toBe("collision");
+  });
+
+  it("checks verifyPin before applyStage, fails closed on max without PORT_TRUST_CONE, and ignores PORT_CANDIDATES", async () => {
+    const maxEdges = portVectors.edges.max as PortEdge[];
+    const maxSrc = Object.fromEntries(portVectors.src_levels_raw.max.map(row => [row.edge_id, row.levels_hex]));
+    const send = async (target: ReturnType<typeof mirror>, edge: PortEdge) =>
+      target.post(stamped({ helix: MSG, type: "append", id, edge, stamp: null }, await target.postage(id, portId(edge))));
+
+    // Mismatched non-web1 pin with src levels present must return root_mismatch (verifyPin runs before applyStage).
+    const badPin = mirror("bad-pin", {
+      PORT_PINS: { [portVectors.iface]: "deadbeef" },
+      PORT_SRC_LEVELS: maxSrc,
+      PORT_COMBINE: { [portVectors.iface]: 3 },
+      PORT_TRUST_CONE: { [portVectors.iface]: maxEdges.map(e => e.src) },
+    });
+    expect(await send(badPin, maxEdges[0])).toMatchObject({ type: "refuse", code: "root_mismatch" });
+
+    // Max cut without PORT_TRUST_CONE fails closed as unpinned.
+    const noCone = mirror("no-cone", {
+      PORT_PINS: { [portVectors.iface]: portVectors.pin_blob_hex },
+      PORT_SRC_LEVELS: maxSrc,
+      PORT_COMBINE: { [portVectors.iface]: 3 },
+    });
+    expect(await send(noCone, maxEdges[0])).toMatchObject({ type: "refuse", code: "unpinned" });
+
+    // Mirror-advertised PORT_CANDIDATES are never auto-enrolled into PORT_PINS.
+    const candidateOnly = mirror("cand-only", {
+      PORT_PINS: {},
+      PORT_SRC_LEVELS: maxSrc,
+      PORT_COMBINE: { [portVectors.iface]: 3 },
+      PORT_TRUST_CONE: { [portVectors.iface]: maxEdges.map(e => e.src) },
+      ...({ PORT_CANDIDATES: { [portVectors.iface]: portVectors.pin_blob_hex } } as Record<string, unknown>),
+    });
+    expect(await send(candidateOnly, maxEdges[0])).toMatchObject({ type: "refuse", code: "unpinned" });
   });
 });

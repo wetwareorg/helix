@@ -2,10 +2,10 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes } from "@noble/hashes/utils.js";
 import { hex, unhex, utf8 } from "./bytes";
 import { HASH, u32 } from "./git";
-import { applyStage, unpackWeb1, WebRefusal } from "./web";
+import { applyStageUnpacked, unpackWeb1, type UnpackedWeb1, WebRefusal } from "./web";
 
 export type PortEdge = { src: string; dst: string; out: string; iface: string; combine: 0 | 1 | 2 | 3 };
-export type PortCode = "unpinned" | "root_mismatch" | "combine_conflict" | "no_head" | "mismatch" | "bad_head" | "bad_weight";
+export type PortCode = "unpinned" | "root_mismatch" | "combine_conflict" | "no_head" | "mismatch" | "bad_head" | "bad_weight" | "collision";
 export class PortRefusal extends Error {
   constructor(readonly code: PortCode) { super(code); }
 }
@@ -18,6 +18,10 @@ export function isPortEdge(x: unknown): x is PortEdge {
   return Object.keys(e).length === 5 && ["src", "dst", "out", "iface"].every(k =>
     Object.hasOwn(e, k) && typeof e[k] === "string" && HASH.test(e[k])) &&
     Object.hasOwn(e, "combine") && [0, 1, 2, 3].some(n => n === e.combine);
+}
+
+export function samePortEdge(a: PortEdge, b: PortEdge): boolean {
+  return a.src === b.src && a.dst === b.dst && a.out === b.out && a.iface === b.iface && a.combine === b.combine;
 }
 
 export function encodePort(e: PortEdge): Uint8Array {
@@ -33,34 +37,45 @@ function dst(e: Omit<PortEdge, "dst">): string {
   return digest(concatBytes(tag, unhex(e.src), unhex(e.iface), Uint8Array.of(e.combine), unhex(e.out)));
 }
 
-export function verifyPin(iface: string, pins: ReadonlyMap<string, Uint8Array>): Uint8Array {
+export function verifyPin(iface: string, pins: ReadonlyMap<string, Uint8Array>): { raw: Uint8Array; unpacked: UnpackedWeb1 } {
   const pin = pins.get(iface);
   if (!pin) throw new PortRefusal("unpinned");
   if (digest(pin) !== iface) throw new PortRefusal("root_mismatch");
   try {
-    unpackWeb1(pin);
+    return { raw: pin, unpacked: unpackWeb1(pin) };
   } catch (e) {
     if (e instanceof WebRefusal) throw new PortRefusal("bad_weight");
     throw e;
   }
-  return pin;
 }
 
 export type JoinOptions = {
   expectedCombine?: 0 | 1 | 2 | 3;
   trustCone?: ReadonlySet<string>;
+  requireTrustConeForMax?: boolean;
+  identify?: (edge: PortEdge) => string;
 };
 
 export function joinCut(edges: PortEdge[], levels: ReadonlyMap<string, Uint8Array>,
   pins: ReadonlyMap<string, Uint8Array>, options: JoinOptions = {}): { head: string; levels: Uint8Array } {
   if (!edges.length) throw new PortRefusal("no_head");
-  const unique = new Map(edges.map(edge => [portId(edge), edge]));
+  const identify = options.identify ?? portId;
+  const unique = new Map<string, PortEdge>();
+  for (const edge of edges) {
+    const id = identify(edge);
+    const prior = unique.get(id);
+    if (prior && !samePortEdge(prior, edge)) throw new PortRefusal("collision");
+    unique.set(id, edge);
+  }
   const order = [...unique.keys()].sort();
   const first = unique.get(order[0])!;
   const combine = options.expectedCombine ?? first.combine;
   if (edges.some(e => e.combine !== combine)) throw new PortRefusal("combine_conflict");
   if (edges.some(e => e.iface !== first.iface)) throw new PortRefusal("root_mismatch");
   verifyPin(first.iface, pins);
+  if (combine === 3 && options.requireTrustConeForMax && !options.trustCone) {
+    throw new PortRefusal("unpinned");
+  }
   if (options.trustCone && edges.some(e => !options.trustCone!.has(e.src))) {
     throw new PortRefusal("unpinned");
   }
@@ -92,14 +107,14 @@ export function joinCut(edges: PortEdge[], levels: ReadonlyMap<string, Uint8Arra
 export function replayCut(edges: PortEdge[], srcLevels: ReadonlyMap<string, Uint8Array>,
   pins: ReadonlyMap<string, Uint8Array>, options: JoinOptions = {}): { head: string; levels: Uint8Array } {
   if (!edges.length) throw new PortRefusal("no_head");
-  const pin = verifyPin(edges[0].iface, pins);
+  const { unpacked } = verifyPin(edges[0].iface, pins);
   const replayed = new Map<string, Uint8Array>();
   for (const edge of edges) {
     const id = portId(edge);
-    const src = srcLevels.get(id);
+    const src = srcLevels.get(id) ?? srcLevels.get(edge.src);
     if (!src) throw new PortRefusal("mismatch");
     try {
-      replayed.set(id, applyStage(pin, src));
+      replayed.set(id, applyStageUnpacked(unpacked, src));
     } catch (e) {
       if (e instanceof WebRefusal) throw new PortRefusal("mismatch");
       throw e;

@@ -55,6 +55,24 @@ describe("catalog git/1", () => {
     };
     for (const v of git.refusals) expect(cases[v.case]).toThrow(v.code);
   });
+
+  it("refuses edge-ID collisions in join() and claimPayload collisions in unionClaims()", async () => {
+    const { unionClaims } = await import("../src/lib/claim-git");
+    const base = { vertices: vertices.slice(0, 2), edges: [] };
+    const edgeA: Edge = { label: "links", src: [refs[0]], tgt: [refs[1]], proof: zero };
+    const edgeB: Edge = { label: "supports", src: [refs[0]], tgt: [refs[1]], proof: zero };
+    const collideEdgeOnly = (bytes: Uint8Array) =>
+      bytes[0] === 0x67 && bytes[4] === 0x65 ? unhex("ee".repeat(32)) : undefined;
+    const { blake3 } = await import("@noble/hashes/blake3.js");
+    const digest = (bytes: Uint8Array) => collideEdgeOnly(bytes) ?? blake3(bytes);
+    expect(() => join({ ...base, edges: [edgeA] }, { ...base, edges: [edgeB] }, digest)).toThrow("collision");
+    expect(() => join({ ...base, edges: [edgeA] }, { ...base, edges: [edgeA] }, digest)).not.toThrow();
+
+    const c1 = { subject: "uniprot:P00533", predicate: "length", object: { lit: "1210" }, strand: "scratch" as const, pin: null, read: "unread" as const };
+    const c2 = { ...c1, object: { lit: "9999" } };
+    expect(() => unionClaims([c1], [c2], () => "aa".repeat(32))).toThrow("collision");
+    expect(unionClaims([c1], [c1], () => "aa".repeat(32))).toEqual([c1]);
+  });
 });
 
 describe("catalog bit/1", () => {

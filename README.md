@@ -51,7 +51,7 @@ Reading `GET /wiki/uniprot:P00533` would return a page roughly like this:
 ```markdown
 # `uniprot:P00533`
 name: `Epidermal growth factor receptor`
-root: `3b3005284444aa04752f66e39d5bea449a31ca6cbfc0323143f6d1dc850265ea`
+root: `9a3c2bc2dc0d30d2fc53be99efe2bc292a05a80dd25da8cf1fa91491aabed0a9`
 
 ## Facts
 - `uniprot:P00533` is named `Epidermal growth factor receptor`

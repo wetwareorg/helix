@@ -141,7 +141,7 @@ export function claimShapeError(c: unknown): Code | null {
     const p = c.pin as Record<string, unknown>;
     if (Object.keys(p).length !== PIN_FIELDS.length) return "bad_claim";
     for (const k of PIN_FIELDS) if (typeof p[k] !== "string") return "bad_claim";
-    if (!(p.source as string in NAMESPACES)) return "bad_claim";
+    if (!Object.hasOwn(NAMESPACES, p.source as string)) return "bad_claim";
     if (!/^[A-Za-z0-9 ._:-]{1,48}$/.test(p.release as string)) return "bad_claim";
     if (!/^https:\/\/[^\s]+$/.test(p.url as string)) return "bad_claim";
     if (!/^(\/[^\s/]*)+$/.test(p.field as string)) return "bad_claim";

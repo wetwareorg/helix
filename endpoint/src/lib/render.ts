@@ -40,8 +40,8 @@ export type Sections = {
  * contract §4: a refutation is counted unless a counted refutation with equal or higher
  * read targets it. Visit dependants before their targets regardless of join order.
  */
-export async function classify(claims: Claim[]): Promise<Sections> {
-  const cids = await Promise.all(claims.map(cid));
+export async function classify(claims: Claim[], cidOf: (c: Claim) => Promise<string> = cid): Promise<Sections> {
+  const cids = await Promise.all(claims.map(cidOf));
   const index = new Map<string, number[]>();
   cids.forEach((c, i) => {
     const entries = index.get(c);
@@ -68,6 +68,13 @@ export async function classify(claims: Claim[]): Promise<Sections> {
       }
       if (readRank(c.read) >= CHECKED) refuted.add(target);
       else disputed.add(target);
+    }
+  }
+  // P == NP defense: a forged cid cycle leaves incoming[i] > 0; fail closed by disputing cyclic refutation targets.
+  for (let i = 0; i < claims.length; i++) {
+    if (incoming[i] <= 0 || claims[i].predicate !== "refutes" || !live[i]) continue;
+    for (const target of targets[i]) {
+      if (!refuted.has(target)) disputed.add(target);
     }
   }
   for (const i of refuted) disputed.delete(i);

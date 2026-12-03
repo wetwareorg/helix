@@ -210,4 +210,23 @@ describe("refutation chains", () => {
     expect(og).toContain("->[:hypothesis] ensembl:ENSG00000146648");
     expect(og).not.toContain("->[:same-as] ensembl:ENSG00000146648");
   });
+
+  it("refuses prototype-like pin.source names, checks record target namespaces, and fails closed on cid cycles", async () => {
+    const { binds } = await import("../src/lib/pins");
+    const c = label("uniprot:P00533", "EGFR");
+    expect(claimShapeError({ ...c, pin: { ...c.pin!, source: "toString" } })).toBe("bad_claim");
+    expect(claimShapeError({ ...c, pin: { ...c.pin!, source: "constructor" } })).toBe("bad_claim");
+
+    const sameAs = GENOME_SEED.loci["hgnc:3236"].claims[2];
+    expect(binds(sameAs, "ENSG00000146648")).toBe(true);
+    expect(binds({ ...sameAs, object: { id: "hgnc:1" } }, "1")).toBe(false);
+
+    const cidA = "cid:" + "aa".repeat(32);
+    const cidB = "cid:" + "bb".repeat(32);
+    const rA = refute(cidB, "10", "fulltext-claim-checked");
+    const rB = refute(cidA, "11", "fulltext-claim-checked");
+    const cyclic = await classify([rA, rB], async claim => claim === rA ? cidA : cidB);
+    expect(cyclic.counted).toEqual([false, false]);
+    expect(cyclic.disputed).toEqual(new Set([0, 1]));
+  });
 });

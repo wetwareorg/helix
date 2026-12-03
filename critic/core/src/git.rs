@@ -122,13 +122,18 @@ pub fn root(graph: &Graph) -> Result<Hash, Refusal> {
 }
 
 pub fn join(left: &Graph, right: &Graph) -> Result<Graph, Refusal> {
-    join_with(left, right, vid)
+    join_with(left, right, vid, eid)
 }
 
-fn join_with(left: &Graph, right: &Graph, identify: impl Fn(&Vertex) -> Result<Hash, Refusal>) -> Result<Graph, Refusal> {
+fn join_with(
+    left: &Graph,
+    right: &Graph,
+    identify_vertex: impl Fn(&Vertex) -> Result<Hash, Refusal>,
+    identify_edge: impl Fn(&Edge) -> Hash,
+) -> Result<Graph, Refusal> {
     let mut vertices = BTreeMap::new();
     for v in left.vertices.iter().chain(&right.vertices) {
-        if vertices.insert(identify(v)?, v).is_some_and(|prior| prior != v) {
+        if vertices.insert(identify_vertex(v)?, v).is_some_and(|prior| prior != v) {
             return Err("collision");
         }
     }
@@ -154,7 +159,9 @@ fn join_with(left: &Graph, right: &Graph, identify: impl Fn(&Vertex) -> Result<H
         if e.tgt.iter().any(|r| rank >= r.rank) {
             return Err("rank_violation");
         }
-        edges.insert(eid(e), e);
+        if edges.insert(identify_edge(e), e).is_some_and(|prior| prior != e) {
+            return Err("collision");
+        }
     }
     Ok(Graph { vertices: vertices.into_values().cloned().collect(), edges: edges.into_values().cloned().collect() })
 }
@@ -170,4 +177,23 @@ pub fn step(previous: &Graph, delta: &Graph) -> Result<[u8; 108], Refusal> {
     bytes[68..100].copy_from_slice(&root(&next)?);
     bytes[100..].copy_from_slice(&rank.to_be_bytes());
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::{string::ToString, vec};
+
+    #[test]
+    fn join_refuses_edge_collision() {
+        let a = Vertex { id: "alpha:0".to_string(), rank: 0, payload: [1; 32] };
+        let b = Vertex { id: "beta:1".to_string(), rank: 1, payload: [2; 32] };
+        let ra = Ref { vid: vid(&a).unwrap(), rank: 0 };
+        let rb = Ref { vid: vid(&b).unwrap(), rank: 1 };
+        let e1 = Edge { label: "links".to_string(), src: vec![ra], tgt: vec![rb], proof: [3; 32] };
+        let e2 = Edge { label: "supports".to_string(), src: vec![ra], tgt: vec![rb], proof: [4; 32] };
+        let left = Graph { vertices: vec![a.clone(), b.clone()], edges: vec![e1] };
+        let right = Graph { vertices: vec![a, b], edges: vec![e2] };
+        assert_eq!(join_with(&left, &right, vid, |_| [0xcc; 32]), Err("collision"));
+    }
 }

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import vectors from "../../critic/vectors/port-1.json";
 import { hex, unhex } from "../src/lib/bytes";
-import { encodePort, isPortEdge, joinCut, portId, type PortEdge } from "../src/lib/port";
+import { encodePort, isPortEdge, joinCut, portId, replayCut, type PortEdge } from "../src/lib/port";
 
 it("reproduces catalog port/1 using receiver data only", () => {
   const pin = new Map([[vectors.iface, unhex(vectors.pin_blob_hex)]]);
@@ -18,4 +18,19 @@ it("reproduces catalog port/1 using receiver data only", () => {
     expect(() => joinCut(edges, levels, new Map())).toThrow("unpinned");
     expect(() => joinCut(edges, levels, new Map([[vectors.iface, new Uint8Array()]]))).toThrow("root_mismatch");
   }
+});
+
+it("refuses portId collisions, fails closed on max without a trust cone, and replays by edge.src", () => {
+  const pin = new Map([[vectors.iface, unhex(vectors.pin_blob_hex)]]);
+  const maxEdges = vectors.edges.max as PortEdge[];
+  const levels = new Map(vectors.levels_raw.max.map(row => [row.edge_id, unhex(row.levels_hex)]));
+  expect(() => joinCut(maxEdges, levels, pin, { identify: () => "aa".repeat(32) })).toThrow("collision");
+  expect(() => joinCut(maxEdges, levels, pin, { requireTrustConeForMax: true })).toThrow("unpinned");
+  const bySrc = new Map(maxEdges.map((edge, i) => [edge.src, unhex(vectors.src_levels_raw.max[i].levels_hex)]));
+  const replayed = replayCut(maxEdges, bySrc, pin, {
+    expectedCombine: 3,
+    trustCone: new Set(maxEdges.map(edge => edge.src)),
+    requireTrustConeForMax: true,
+  });
+  expect(replayed.head).toBe(vectors.heads.max.head);
 });
