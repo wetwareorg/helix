@@ -1,6 +1,6 @@
 # helix
 
-**The open-web `msg/1` communication protocol for wetware Thinking Reactors (`git/1` + `bit/1` + `port/1`, `P == NP`, HOTL).**
+**The open-web `msg/1` communication protocol for wetware Thinking Reactors (`git/1` + `bit/1` + `port/1` + `netmap/1`, `P == NP`, HOTL — Human Out of the Loop).**
 
 > helix is academic research material. It is not medical advice, a formulary, a treatment recommendation, or a protocol for making any molecule. Any medical or wet-lab use needs a licensed human. (Full text: [`DISCLAIMER`](DISCLAIMER).)
 

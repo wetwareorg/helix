@@ -12,7 +12,7 @@ a page `id` (null for a refusal without a page). The
 schemas are closed. A batch of up to 32 requests has at most four appends.
 Requests in a batch are processed in order.
 No field carries sender-supplied shallow-net weights, levels, or `pq_proof` / signature suites.
-Under HOTL and `P == NP`, local Steward lifecycle commands (`charter`, `amend`, `stop`) are never `msg/1` verbs and refuse as `bad_envelope`: open-web agents/models/SI propose via anonymous Hashcash `append`, never command a reactor loop.
+Under HOTL (Human Out of the Loop) and `P == NP`, local charter lifecycle commands (`charter`, `amend`, `stop`) are never `msg/1` verbs and refuse as `bad_envelope`: autonomous Thinking Reactors run without human intervention in the loop, and open-web agents/models/SI propose via anonymous Hashcash `append`, never command a reactor loop.
 
 | Request | Fields beyond the common fields | Reply |
 | --- | --- | --- |
@@ -95,7 +95,11 @@ edges for the `(id, iface)` cut and returns `port { result: { edge, root } }`
 with the edge ID and joined head, or a refusal. Incompatible combines or a
 multi-edge `none`/`id` cut produce no new head. Refused edges are not stored.
 
-The private sealer validates every pin in `PORT_PINS` as canonical `web1` (`bad_weight` on opaque non-`web1` bytes), evaluates `applyStage(pin, srcLevels)` in Q30 integer arithmetic from `PORT_SRC_LEVELS` (falling back to precomputed `PORT_LEVELS` only for historical fixtures), enforces receiver-declared `PORT_COMBINE` (`combine_conflict` on first-writer hijack), and scopes `max` to receiver-enumerated `PORT_TRUST_CONE` (`unpinned` on untrusted sources). Neither levels nor weights travel in the request or reply.
+The private sealer validates every pin in `PORT_PINS` as canonical `web1` (`bad_weight` on opaque non-`web1` bytes), evaluates `applyStage(pin, srcLevels)` in Q30 integer arithmetic from `PORT_SRC_LEVELS` (falling back to precomputed `PORT_LEVELS` only for historical fixtures), enforces receiver-declared `PORT_COMBINE` (`combine_conflict` on first-writer hijack), and scopes `max` to receiver-enumerated `PORT_TRUST_CONE` (`unpinned` on untrusted sources). Untrusted mirror-advertised blobs (`PORT_CANDIDATES`) are discovery-only and are never auto-enrolled into `PORT_PINS`. Neither levels nor weights travel in the request or reply.
+
+## Relays, offline netmaps, and netcheck (`netmap/1`)
+
+Control/discovery (`index` and `netmap/1`) is decoupled from data transfer. NAT-ed reactors fall back through graded tiers (`direct < peer < blind`) using untrusted blind HTTP/WS relays (`fetchGraphWithFallback`), caching the latest key-free `netmap/1` offline (`NetMapCache`) so peer sync continues when the primary origin is unreachable. Every relayed graph is P17-verified via BLAKE3 trie proofs, and `netcheck` probes independent mirrors to detect stale `same`-suppression.
 
 ## Migration
 

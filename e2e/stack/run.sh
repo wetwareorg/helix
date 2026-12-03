@@ -5,7 +5,7 @@ repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 work="${STACK_WORK_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/helix-stack-e2e}"
 mkdir -p "$work"
 work="$(cd "$work" && pwd -P)"
-catalog=27e7d42950d60a135dde820508d4e392378e904b
+catalog=f11f1932b6311e8f2beba6d59a825d23a93a2d67
 web=520a9354798df40e4656cfdfeb360748f50d49d2
 
 checkout() {

@@ -27,6 +27,7 @@ export type Env = { STORE: DurableObjectNamespace<Store> };
 type SealerEnv = Env & {
   VERIFIER: Fetcher;
   PORT_PINS?: Record<string, string>;
+  PORT_CANDIDATES?: Record<string, string>;
   PORT_LEVELS?: Record<string, string>;
   PORT_SRC_LEVELS?: Record<string, string>;
   PORT_COMBINE?: Record<string, 0 | 1 | 2 | 3>;
