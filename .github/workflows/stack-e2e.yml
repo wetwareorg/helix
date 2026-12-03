@@ -12,7 +12,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CATALOG_AUDIT_SHA: ${{ vars.CATALOG_AUDIT_SHA }}
-      STACK_WORK_DIR: ${{ runner.temp }}/helix-stack
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,6 +36,8 @@ jobs:
             sh -s -- -y --default-toolchain leanprover/lean4:v4.35.0
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Run the local stack
+        env:
+          STACK_WORK_DIR: ${{ runner.temp }}/helix-stack
         run: e2e/stack/run.sh
       - name: Typecheck the endpoint
         run: npm --prefix endpoint run typecheck
@@ -44,5 +45,5 @@ jobs:
         if: always()
         with:
           name: git1-transcript
-          path: ${{ env.STACK_WORK_DIR }}/git1-transcript.json
+          path: ${{ runner.temp }}/helix-stack/git1-transcript.json
           if-no-files-found: ignore
