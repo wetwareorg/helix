@@ -1,0 +1,121 @@
+{
+  "distributive_law": true,
+  "format": "netmap/1",
+  "independent_origins_admits": true,
+  "independent_origins_refuses_same_host": false,
+  "netmap": {
+    "candidate_pins": [
+      "6f963ddcef912d0ca9523c93c4f3d86abc3b855ec9433486eaf8e6872775d200"
+    ],
+    "format": "netmap/1",
+    "mirrors": [
+      {
+        "id": "origin-primary",
+        "tier": "direct",
+        "url": "https://getwetware.xyz/msg"
+      },
+      {
+        "id": "peer-lab-a",
+        "tier": "peer",
+        "url": "https://lab-a.example/msg"
+      },
+      {
+        "id": "blind-relay-1",
+        "tier": "blind",
+        "url": "https://relay-1.example/msg"
+      }
+    ],
+    "relays": [
+      {
+        "id": "peer-lab-a",
+        "tier": "peer",
+        "url": "https://lab-a.example/msg"
+      },
+      {
+        "id": "blind-relay-1",
+        "tier": "blind",
+        "url": "https://relay-1.example/msg"
+      }
+    ],
+    "via_groups": {
+      "independent": [
+        "peer-lab-a",
+        "blind-relay-1"
+      ],
+      "primary": [
+        "origin-primary"
+      ]
+    }
+  },
+  "netmap_id": "f5ca88be87676d9204df5e01e343a2e71078d4490f543c690822ecd37460847e",
+  "projected_offline": {
+    "candidate_pins": [
+      "6f963ddcef912d0ca9523c93c4f3d86abc3b855ec9433486eaf8e6872775d200"
+    ],
+    "format": "netmap/1",
+    "mirrors": [
+      {
+        "id": "peer-lab-a",
+        "tier": "peer",
+        "url": "https://lab-a.example/msg"
+      },
+      {
+        "id": "blind-relay-1",
+        "tier": "blind",
+        "url": "https://relay-1.example/msg"
+      }
+    ],
+    "relays": [
+      {
+        "id": "peer-lab-a",
+        "tier": "peer",
+        "url": "https://lab-a.example/msg"
+      },
+      {
+        "id": "blind-relay-1",
+        "tier": "blind",
+        "url": "https://relay-1.example/msg"
+      }
+    ],
+    "via_groups": {
+      "independent": [
+        "peer-lab-a",
+        "blind-relay-1"
+      ]
+    }
+  },
+  "projected_offline_id": "26f1f8522663eaf32634e8818e7dc9350e4d8ddbde32d791c87cfef65deb37b1",
+  "refusals": [
+    {
+      "case": "forbidden_oidc",
+      "code": "forbidden_field"
+    },
+    {
+      "case": "forbidden_deny",
+      "code": "forbidden_field"
+    },
+    {
+      "case": "forbidden_nested_pq_proof",
+      "code": "forbidden_field"
+    },
+    {
+      "case": "forbidden_via_group_deny",
+      "code": "forbidden_field"
+    },
+    {
+      "case": "bad_netmap_http_url",
+      "code": "bad_netmap"
+    },
+    {
+      "case": "bad_netmap_duplicate_relay",
+      "code": "bad_netmap"
+    },
+    {
+      "case": "empty_projection",
+      "code": "empty_projection"
+    }
+  ],
+  "via_admits_both": true,
+  "via_refuses_empty": false,
+  "via_refuses_single": false
+}
