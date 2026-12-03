@@ -38,11 +38,32 @@
       "code": "unsorted_or_dup"
     },
     {
+      "case": "D4_unsorted_duplicate_before_join",
+      "code": "unsorted_or_dup",
+      "input_eids": [
+        "ff125d5a23ebcd9afcc5a0d1e64425a18be2a95e84dc6beeb50e1f2ff316fcf5",
+        "ff125d5a23ebcd9afcc5a0d1e64425a18be2a95e84dc6beeb50e1f2ff316fcf5"
+      ],
+      "invalid_src": [
+        "b69ae940e17d60cd464af7042b67de891d86d4990df77841b0f1dc48c0e3970e",
+        "84ba6f82195e3af8a7bcdaa33cbb39c02a9e8cb54d5ab7a70753a1ff686e7000"
+      ],
+      "same_eid": true,
+      "valid_src": [
+        "84ba6f82195e3af8a7bcdaa33cbb39c02a9e8cb54d5ab7a70753a1ff686e7000",
+        "b69ae940e17d60cd464af7042b67de891d86d4990df77841b0f1dc48c0e3970e"
+      ]
+    },
+    {
       "case": "D5_rank_mismatch",
       "code": "rank_mismatch"
     },
     {
       "case": "D6_collision",
+      "code": "collision"
+    },
+    {
+      "case": "D6_edge_collision",
       "code": "collision"
     }
   ],
@@ -53,6 +74,24 @@
     "length": 108,
     "next_root": "84f10eb8c87a2c18ed88ce62a3ece23de4156d1430d86dfd000aef3b09d01d0e",
     "previous_root": "1bfa5873f8e9bfb8b31e7ebadfadd6a961ac213b3b8750b8e3f3228033014d23"
+  },
+  "trie_proof": {
+    "key": "a3cf0549a07c4bb71395ab7f0b4aa97b36a169113c3cdc2b50978b4eaf6221f7",
+    "root": "16277184b42c40bed8605996a16f37292bf9489ad0b726b74726b1c2f1249043",
+    "steps": [
+      {
+        "sibling": "a909329043f4afa33c22429424ba79846a2db200366971879c9bf740b42cefb6",
+        "side": 0
+      },
+      {
+        "sibling": "d25a7a81932c3889e2b83d7fe226e13d3cbd7f8d46e5097887dbee63bd39abe2",
+        "side": 1
+      },
+      {
+        "sibling": "8c01a2f81efed64605e01a7733dbe184e80958fc5461a448ea8e9659e5c6ad66",
+        "side": 1
+      }
+    ]
   },
   "trie_roots": [
     {

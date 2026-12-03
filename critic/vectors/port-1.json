@@ -98,6 +98,14 @@
       "code": "unpinned"
     },
     {
+      "case": "max_without_trust_cone",
+      "code": "unpinned"
+    },
+    {
+      "case": "port_id_collision",
+      "code": "collision"
+    },
+    {
       "case": "combine_conflict",
       "code": "combine_conflict"
     },
@@ -118,6 +126,10 @@
       "code": "no_head"
     }
   ],
+  "replay_by_src_head": {
+    "head": "c5e2c9ba941a9eeafd3d1e50fd99a1256fbdc57f4cd54004a2bc73a3df6e38eb",
+    "same_as_edge_id_lookup": true
+  },
   "src_levels_raw": {
     "cat": [
       {

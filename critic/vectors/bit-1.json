@@ -56,6 +56,14 @@
     {
       "case": "stale_challenge",
       "code": "stale_challenge"
+    },
+    {
+      "case": "stamp_mismatch_scope",
+      "code": "stamp_mismatch"
+    },
+    {
+      "case": "stamp_mismatch_payload",
+      "code": "stamp_mismatch"
     }
   ]
 }

@@ -36,22 +36,35 @@ describe("catalog git/1", () => {
     expect(result.nextRoot).toBe(git.delta_prev_reference.joined_root);
   });
 
-  it("reproduces union laws and D1–D6 refusals", () => {
+  it("reproduces union laws and D1–D6 refusals", async () => {
+    const { blake3 } = await import("@noble/hashes/blake3.js");
     const [a, b, c] = vertices.slice(2).map(v => ({ vertices: [v], edges: [] }));
     expect([a, b, c].map(g => root(g))).toEqual(git.join_laws.delta_roots);
     expect(root(join(join(a, b), c)) === root(join(a, join(b, c)))).toBe(git.join_laws.associative);
     expect(root(join(a, b)) === root(join(b, a))).toBe(git.join_laws.commutative);
     expect(root(join(a, a)) === root(a)).toBe(git.join_laws.idempotent);
     const edge = (src: Edge["src"], tgt: Edge["tgt"]): Graph => ({ vertices, edges: [{ label: "test", src, tgt, proof: zero }] });
-    const unsorted = refs.slice(0, 2).sort((a, b) => a.vid > b.vid ? -1 : 1);
+    const sortedPair = refs.slice(0, 2).sort((x, y) => x.vid < y.vid ? -1 : 1);
+    const unsorted = [...sortedPair].reverse();
+    const edgeCollisionDigest = (bytes: Uint8Array) =>
+      bytes[0] === 0x67 && bytes[4] === 0x65 ? unhex("ee".repeat(32)) : blake3(bytes);
     const cases: Record<string, () => Graph> = {
       D1_rank_violation: () => join(EMPTY, edge([refs[0]], [refs[0]])),
       D2_empty_sources: () => join(EMPTY, edge([], [refs[0]])),
       D2_empty_targets: () => join(EMPTY, edge([refs[0]], [])),
       D3_unknown_vertex: () => join(EMPTY, edge([{ vid: "77".repeat(32), rank: 0 }], [refs[1]])),
       D4_unsorted_or_dup: () => join(EMPTY, edge(unsorted, [refs[2]])),
+      D4_unsorted_duplicate_before_join: () => join(
+        { vertices: vertices.slice(0, 3), edges: [{ label: "same-eid", src: unsorted, tgt: [refs[2]], proof: zero }] },
+        { vertices: [], edges: [{ label: "same-eid", src: sortedPair, tgt: [refs[2]], proof: zero }] },
+      ),
       D5_rank_mismatch: () => join(EMPTY, edge([refs[0]], [{ ...refs[1], rank: 7 }])),
       D6_collision: () => join(EMPTY, { vertices, edges: [] }, () => unhex("cc".repeat(32))),
+      D6_edge_collision: () => join(
+        { vertices: vertices.slice(0, 2), edges: [{ label: "supports", src: [refs[0]], tgt: [refs[1]], proof: zero }] },
+        { vertices: [], edges: [{ label: "refutes", src: [refs[0]], tgt: [refs[1]], proof: zero }] },
+        edgeCollisionDigest,
+      ),
     };
     for (const v of git.refusals) expect(cases[v.case]).toThrow(v.code);
   });
@@ -91,6 +104,8 @@ describe("catalog bit/1", () => {
       weak_stamp: verifyStamp(eight, 9, known, new Set()),
       stamp_mismatch: verifyStamp({ ...twelve, counter: twelve.counter + 1 }, 12, known, new Set()),
       stale_challenge: verifyStamp(zero, 0, known, used),
+      stamp_mismatch_scope: verifyStamp(zero, 0, known, new Set(), { scope: "edge.other", payload: bit.payload }),
+      stamp_mismatch_payload: verifyStamp(zero, 0, known, new Set(), { scope: zero.scope, payload: "00".repeat(32) }),
     };
     for (const v of bit.refusals) expect(results[v.case as keyof typeof results]).toBe(v.code);
   });

@@ -32,13 +32,19 @@ export class NetMapRefusal extends Error {
   }
 }
 
-function hasBannedField(value: unknown, depth = 0): boolean {
-  if (depth > 8 || !value || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some(item => hasBannedField(item, depth + 1));
-  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (BANNED.has(key) || hasBannedField(child, depth + 1)) return true;
+const MAX_SCAN_DEPTH = 16;
+
+function scanBannedFields(value: unknown, depth = 0): void {
+  if (depth > MAX_SCAN_DEPTH) throw new NetMapRefusal("bad_netmap");
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const item of value) scanBannedFields(item, depth + 1);
+    return;
   }
-  return false;
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    if (BANNED.has(key)) throw new NetMapRefusal("forbidden_field");
+    scanBannedFields(child, depth + 1);
+  }
 }
 
 function isHttpsUrl(raw: unknown): raw is string {
@@ -53,7 +59,7 @@ function isHttpsUrl(raw: unknown): raw is string {
 
 export function validateNetMap(doc: unknown): NetMap {
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new NetMapRefusal("bad_netmap");
-  if (hasBannedField(doc)) throw new NetMapRefusal("forbidden_field");
+  scanBannedFields(doc);
   const obj = doc as Record<string, unknown>;
   if (!fields(obj, ["format", "mirrors", "relays", "via_groups", "candidate_pins"]) || obj.format !== "netmap/1") {
     throw new NetMapRefusal("bad_netmap");
@@ -80,11 +86,21 @@ export function validateNetMap(doc: unknown): NetMap {
     throw new NetMapRefusal("bad_netmap");
   }
   for (const members of Object.values(obj.via_groups as Record<string, unknown>)) {
-    if (!Array.isArray(members) || !members.length || members.some(id => typeof id !== "string" || !mirrorIds.has(id))) {
+    if (
+      !Array.isArray(members) ||
+      !members.length ||
+      new Set(members).size !== members.length ||
+      members.some(id => typeof id !== "string" || !mirrorIds.has(id))
+    ) {
       throw new NetMapRefusal("bad_netmap");
     }
   }
-  if (!Array.isArray(obj.candidate_pins) || obj.candidate_pins.some(p => typeof p !== "string" || !HASH.test(p))) {
+  if (
+    !Array.isArray(obj.candidate_pins) ||
+    obj.candidate_pins.length > MAX_CANDIDATES ||
+    new Set(obj.candidate_pins).size !== obj.candidate_pins.length ||
+    obj.candidate_pins.some(p => typeof p !== "string" || !HASH.test(p))
+  ) {
     throw new NetMapRefusal("bad_netmap");
   }
   return doc as NetMap;
