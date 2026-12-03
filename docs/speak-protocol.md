@@ -67,7 +67,8 @@ valid scratch claims in a mixed submission join before template verification.
 The pending reply follows a durable outbox write. The outbox holds at most
 128 pending jobs; new jobs at capacity receive `promotion_full`. An alarm
 retries unavailable authority paths with one-, two-, and four-minute backoff,
-then drops the job. Jobs also expire after 15 minutes. A definite refusal does
+then drops the job. The 15-minute TTL starts at the first verification attempt,
+not while the job waits in the queue. A definite refusal does
 not promote the template.
 
 ## Flat ports

@@ -26,7 +26,7 @@ export type Env = { STORE: DurableObjectNamespace<Store> };
 type SealerEnv = Env & { VERIFIER: Fetcher; PORT_PINS?: Record<string, string>; PORT_LEVELS?: Record<string, string> };
 export type PortResult = { root: string; edge: string } | { code: Code };
 export type Promotion = { id: string; claims: Claim[]; delta: string };
-type PromotionSchedule = Record<string, { due: number; expires: number; attempts: number }>;
+type PromotionSchedule = Record<string, { due: number; expires?: number; attempts: number }>;
 export type JoinResult = { code: Code } | {
   root: string; previous: string; delta: string; step: string; count: number;
 };
@@ -224,7 +224,7 @@ export class Store extends DurableObject<SealerEnv> {
       if (Object.hasOwn(schedule, job.delta)) return null;
       if (Object.keys(schedule).length >= MAX_PROMOTIONS) return "promotion_full";
       const now = Date.now();
-      schedule[job.delta] = { due: now, expires: now + PROMOTION_TTL, attempts: 0 };
+      schedule[job.delta] = { due: now, attempts: 0 };
       await txn.put({ [PROMOTIONS]: schedule, ["promotion:" + job.delta]: job });
       await schedulePromotions(txn, schedule);
       return null;
@@ -239,8 +239,18 @@ export class Store extends DurableObject<SealerEnv> {
       });
       return;
     }
-    const [delta, { expires, attempts }] = next;
+    const [delta] = next;
     const key = "promotion:" + delta;
+    const { expires, attempts } = await this.ctx.storage.transaction(async txn => {
+      const pending = await txn.get<PromotionSchedule>(PROMOTIONS) ?? {};
+      const scheduled = pending[delta];
+      if (!scheduled) return { expires: 0, attempts: 0 };
+      if (scheduled.expires !== undefined) return { expires: scheduled.expires, attempts: scheduled.attempts };
+      const expires = Date.now() + PROMOTION_TTL;
+      scheduled.expires = expires;
+      await txn.put(PROMOTIONS, pending);
+      return { expires, attempts: scheduled.attempts };
+    });
     const job = expires > Date.now() ? await this.ctx.storage.get<Promotion>(key) : undefined;
     const retry = job ? await this.promote(job, expires) : false;
     const delay = PROMOTION_RETRY * 2 ** attempts;

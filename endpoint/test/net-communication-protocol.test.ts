@@ -389,14 +389,21 @@ describe("git/1 and bit/1 endpoint integration", () => {
       expect(outbox.storage.m.size).toBe(0);
       expect((await a.locus()).claims).not.toContainEqual(template);
 
+      expect(await a.append([template])).toMatchObject({ type: "pending" });
+      const firstAttempt = 540_000 + 15 * 60_000;
+      time.mockReturnValue(firstAttempt);
+      await a.promotion().db.alarm();
+      expect(source).toHaveBeenCalledTimes(10);
+      expect(outbox.storage.alarm).toBe(firstAttempt + 60_000);
+      time.mockReturnValue(firstAttempt + 15 * 60_000);
+      await a.promotion().db.alarm();
+      expect(source).toHaveBeenCalledTimes(10);
+      expect(outbox.storage.alarm).toBeNull();
+
       for (let i = 0; i < 128; i++) {
         expect(await outbox.db.enqueuePromotion({ ...base, delta: i.toString(16).padStart(64, "0") })).toBeNull();
       }
       expect(await a.append([template])).toMatchObject({ code: "promotion_full" });
-      time.mockReturnValue(540_000 + 15 * 60_000);
-      await a.promotion().db.alarm();
-      expect(source).toHaveBeenCalledTimes(8);
-      expect(await a.append([template])).toMatchObject({ type: "pending" });
     } finally {
       time.mockRestore();
       vi.unstubAllGlobals();
