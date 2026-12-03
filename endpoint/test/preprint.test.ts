@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { isId, predicateError, type Claim } from "../src/lib/model";
-import { badSource, ceilingOf, gate, pinTarget, type Fetched } from "../src/lib/pins";
+import { badSource, ceilingOf, gate, pinTarget, pointer, type Fetched } from "../src/lib/pins";
+
+it("only resolves own JSON pointer segments (including literal prototype-like keys)", () => {
+  expect(pointer({ list: [{}] }, "/list/0/constructor")).toBeUndefined();
+  expect(pointer({}, "/__proto__")).toBeUndefined();
+  expect(pointer(JSON.parse('{"__proto__":{"a/b":7}}'), "/__proto__/a~1b")).toBe(7);
+});
 
 const EPMC = (q: string) =>
   `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:${q}&format=json&resultType=core`;
@@ -70,6 +76,29 @@ describe("retraction gate for preprints", () => {
     expect(seen[0]).toContain("EXT_ID:PPR1336032%20AND%20SRC:PPR");
     expect(seen[1]).toBe(`https://api.openalex.org/works/doi:${encodeURIComponent(doi)}`);
     expect(seen[2]).toBe(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
+  });
+
+  it("queries both DOI authorities concurrently and encodes SICI punctuation", async () => {
+    const sici = "10.1002/(SICI)1234<56>+7#8";
+    const result = { state: "ok", body: { resultList: { result: [{ doi: sici }] } } } as const;
+    const seen: string[] = [];
+    let release!: (response: Fetched) => void;
+    const pending = new Promise<Fetched>((resolve) => { release = resolve; });
+    const verdict = gate("ppr:PPR1336032", async (url) => {
+      if (url.includes("europepmc")) return { state: "ok", body: JSON.parse(JSON.stringify(result.body)) };
+      seen.push(url);
+      return url.includes("openalex") ? pending : { state: "unavailable" };
+    });
+    try {
+      await Promise.resolve();
+      expect(seen).toEqual([
+        `https://api.openalex.org/works/doi:${encodeURIComponent(sici)}`,
+        `https://api.crossref.org/works/${encodeURIComponent(sici)}`,
+      ]);
+    } finally {
+      release({ state: "ok", body: { is_retracted: true } });
+    }
+    expect(await verdict).toBe("retracted");
   });
 
   it("flags a retraction from any source", async () => {

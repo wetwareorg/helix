@@ -3,15 +3,20 @@
 // helix:2 x402 PaymentPayload; its answer is the `have` delta from the edit's parent. Nothing
 // here trusts the sender: the receiver folds the suffix onto a root it holds and re-reads pins.
 import { HEX64, foldRoot, isId, rootEmpty, type Claim, type Code, type Locus } from "./lib/model";
-import { b64json, MAX_BODY, readBody, unb64json } from "./lib/x402";
+import { MAX_BODY, readBody, unb64json, type Offer, type SettleResponse } from "./lib/x402";
 import type { Json } from "./lib/jcs";
 
 export const MSG = "msg/1";
 export const MAX_BATCH = 32;
+export const MAX_EDITS = 4;
+export const MAX_CLAIMS_PER_REPLY = 32;
 
-export type Want = { helix: typeof MSG; type: "want"; id: string; have?: string; at?: string };
+export type Want = { helix: typeof MSG; type: "want"; id: string; have?: string; at?: string; limit?: number };
 export type Edit = { helix: typeof MSG; type: "edit"; id: string; payment?: Json | string };
-export type Have = { helix: typeof MSG; type: "have"; id: string; from: string; root: string; count: number; claims: Claim[] };
+export type Have = {
+  helix: typeof MSG; type: "have"; id: string; from: string; root: string; count: number; claims: Claim[];
+  content: "data"; more: boolean; at?: string; settle?: SettleResponse;
+};
 export type Same = { helix: typeof MSG; type: "same"; id: string; root: string; count: number };
 export type Refuse = { helix: typeof MSG; type: "refuse"; id: string | null; code: Code };
 export type OfferMsg = {
@@ -19,10 +24,11 @@ export type OfferMsg = {
 };
 export type Reply = Have | Same | Refuse | OfferMsg;
 
+export type EditOutcome = { code: Code; status?: number } | { locus: Locus; settle: SettleResponse };
 export type Deps = {
   locus(id: string): Promise<Locus | null>;
-  dispatch(request: Request): Promise<Response>;
-  origin: string;
+  offer(id: string): Promise<Offer>;
+  edit(id: string, payment: Json): Promise<EditOutcome>;
 };
 
 export function refuse(id: string | null, code: Code): Refuse {
@@ -36,18 +42,32 @@ export function parseMsg(x: unknown): Want | Edit | Refuse {
   if (!m || m.helix !== MSG) return refuse(id, "bad_version");
   if (id === null || !isId(id)) return refuse(id, "bad_id");
   if (m.type === "want") {
+    if (Object.keys(m).some((key) => !["helix", "type", "id", "have", "at", "limit"].includes(key))) {
+      return refuse(id, "bad_envelope");
+    }
     for (const k of ["have", "at"] as const) {
       if (m[k] !== undefined && (typeof m[k] !== "string" || !HEX64.test(m[k] as string))) return refuse(id, "unknown_root");
     }
     const w: Want = { helix: MSG, type: "want", id };
     if (typeof m.have === "string") w.have = m.have;
     if (typeof m.at === "string") w.at = m.at;
+    if (m.limit !== undefined) {
+      if (typeof m.limit !== "number" || !Number.isInteger(m.limit) || m.limit < 1 || m.limit > MAX_CLAIMS_PER_REPLY) {
+        return refuse(id, "bad_envelope");
+      }
+      w.limit = m.limit;
+    }
     return w;
   }
   if (m.type === "edit") {
+    if (Object.keys(m).some((key) => !["helix", "type", "id", "payment"].includes(key))) {
+      return refuse(id, "bad_envelope");
+    }
     const e: Edit = { helix: MSG, type: "edit", id };
     if (m.payment !== undefined) {
-      if (typeof m.payment !== "string" && (typeof m.payment !== "object" || m.payment === null)) return refuse(id, "bad_envelope");
+      if (typeof m.payment !== "string" && (typeof m.payment !== "object" || m.payment === null || Array.isArray(m.payment))) {
+        return refuse(id, "bad_envelope");
+      }
       e.payment = m.payment as Json | string;
     }
     return e;
@@ -59,63 +79,60 @@ export function parseMsg(x: unknown): Want | Edit | Refuse {
  * The answer to `want`: the claims after `from` (default root(empty)) up to `to` (default the
  * current root). Either root must be the root of a prefix of the locus, `from` no later than `to`.
  */
-export async function answerWant(id: string, locus: Locus | null, have?: string, at?: string): Promise<Reply> {
+export async function answerWant(
+  id: string, locus: Locus | null, have?: string, at?: string, limit = MAX_CLAIMS_PER_REPLY,
+): Promise<Have | Same | Refuse> {
   if (!locus) return refuse(id, "unknown_locus");
+  const to = at ?? locus.root;
+  if (have === locus.root && to === locus.root) {
+    return { helix: MSG, type: "same", id, root: to, count: locus.claims.length };
+  }
   const empty = await rootEmpty();
   const from = have ?? empty;
-  const to = at ?? locus.root;
-  let i = from === empty ? 0 : -1;
-  let j = to === empty ? 0 : -1;
+  let i = from === empty ? 0 : from === locus.root ? locus.claims.length : -1;
+  let j = to === empty ? 0 : to === locus.root ? locus.claims.length : -1;
+  let pageRoot: string | undefined;
   let root = empty;
-  for (let k = 0; k < locus.claims.length && (i < 0 || j < 0); k++) {
-    root = await foldRoot(root, locus.claims[k]);
-    if (i < 0 && root === from) i = k + 1;
-    if (j < 0 && root === to) j = k + 1;
+  for (let k = 1; k <= locus.claims.length; k++) {
+    if (i >= 0 && j >= 0 && (j <= i + limit || pageRoot !== undefined)) break;
+    root = await foldRoot(root, locus.claims[k - 1]);
+    if (i < 0 && root === from) i = k;
+    if (j < 0 && root === to) j = k;
+    if (i >= 0 && k === i + limit) pageRoot = root;
   }
   if (i < 0 || j < 0 || i > j) return refuse(id, "unknown_root");
   if (i === j) return { helix: MSG, type: "same", id, root: to, count: j };
-  return { helix: MSG, type: "have", id, from, root: to, count: j, claims: locus.claims.slice(i, j) };
+  const more = j > i + limit;
+  const count = more ? i + limit : j;
+  return {
+    helix: MSG, type: "have", id, from, root: more ? pageRoot! : to, count, claims: locus.claims.slice(i, count),
+    content: "data", more, ...(more && { at: to }),
+  };
 }
 
 /** The answer to `edit`: the offer, or the delta from the edit's parent once it settles. */
 async function answerEdit(e: Edit, deps: Deps): Promise<Reply> {
-  const headers: Record<string, string> = { Accept: "application/json" };
-  let parent: string | undefined;
-  if (e.payment !== undefined) {
-    const payment = typeof e.payment === "string" ? unb64json(e.payment) : e.payment;
-    const rna = (payment as { payload?: { rna?: { parent?: unknown } } } | null)?.payload?.rna;
-    if (!rna) return refuse(e.id, "bad_envelope");
-    if (typeof rna.parent === "string") parent = rna.parent;
-    headers["PAYMENT-SIGNATURE"] = b64json(payment as Json);
-  }
-  const res = await deps.dispatch(new Request(`${deps.origin}/wiki/${e.id}`, { method: "POST", headers }));
-  let body: Record<string, unknown> | null = null;
-  try {
-    body = (await res.json()) as Record<string, unknown>;
-  } catch {
-    return refuse(e.id, "unavailable");
-  }
-  if (res.status === 402 && e.payment !== undefined && typeof body?.error === "string" && /^[a-z_]+$/.test(body.error)) {
-    return refuse(e.id, body.error as Code);
-  }
-  if (res.status === 402) {
-    const info = (body?.extensions as Record<string, { info?: Record<string, unknown> }> | undefined)?.["helix-page"]?.info;
-    if (!info) return refuse(e.id, "unavailable");
+  if (e.payment === undefined) {
+    const offer = await deps.offer(e.id);
+    const info = offer.extensions["helix-page"].info;
     return {
-      helix: MSG, type: "offer", id: e.id, parent: info.parent as string, count: info.count as number,
-      nonce: info.nonce as string, expires: info.expires as string, x402: body as Json,
+      helix: MSG, type: "offer", id: e.id, parent: info.parent, count: info.count,
+      nonce: info.nonce, expires: info.expires, x402: offer as unknown as Json,
     };
   }
-  if (!res.ok) return refuse(e.id, ((body?.code as Code) ?? "unavailable"));
-  const locus = body as unknown as Locus;
-  const delta = await answerWant(e.id, locus, parent);
-  return delta.type === "refuse" ? answerWant(e.id, locus) : delta;
+  const payment = typeof e.payment === "string" ? unb64json(e.payment) : e.payment;
+  const parent = (payment as { payload?: { rna?: { parent?: unknown } } } | null)?.payload?.rna?.parent;
+  const result = await deps.edit(e.id, payment);
+  if ("code" in result) return refuse(e.id, result.code);
+  if (typeof parent !== "string" || !HEX64.test(result.settle.transaction)) return refuse(e.id, "unknown_root");
+  const delta = await answerWant(e.id, result.locus, parent, result.settle.transaction);
+  return delta.type === "have" ? { ...delta, settle: result.settle } : refuse(e.id, "unknown_root");
 }
 
 export async function answer(x: unknown, deps: Deps): Promise<Reply> {
   const m = parseMsg(x);
   if (m.type === "refuse") return m;
-  if (m.type === "want") return answerWant(m.id, await deps.locus(m.id), m.have, m.at);
+  if (m.type === "want") return answerWant(m.id, await deps.locus(m.id), m.have, m.at, m.limit);
   return answerEdit(m, deps);
 }
 
@@ -131,12 +148,16 @@ export async function speak(request: Request, deps: Deps): Promise<Response> {
   }
   const headers = { "Helix-Content": "data" };
   if (Array.isArray(body)) {
-    if (body.length === 0 || body.length > MAX_BATCH) {
-      return Response.json(refuse(null, body.length ? "too_large" : "empty"), { status: body.length ? 413 : 400 });
+    if (body.length === 0 || body.length > MAX_BATCH || countEdits(body) > MAX_EDITS) {
+      return Response.json(refuse(null, body.length ? "too_large" : "empty"), { status: body.length ? 413 : 400, headers });
     }
     const replies: Reply[] = [];
     for (const m of body) replies.push(await answer(m, deps));
     return Response.json(replies, { headers });
   }
   return Response.json(await answer(body, deps), { headers });
+}
+
+export function countEdits(messages: unknown[]): number {
+  return messages.filter((m) => (m as { type?: unknown } | null)?.type === "edit").length;
 }

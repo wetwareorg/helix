@@ -66,10 +66,18 @@ export async function verifyObject(key: string, sig: string, x: Json): Promise<b
 }
 
 export function isKey(s: unknown): s is string {
-  if (typeof s !== "string" || !/^[-_A-Za-z0-9]{43}$/.test(s)) return false;
+  return isBase64url(s, 43, 32);
+}
+
+export function isSignature(s: unknown): s is string {
+  return isBase64url(s, 86, 64);
+}
+
+function isBase64url(s: unknown, length: number, size: number): s is string {
+  if (typeof s !== "string" || s.length !== length || !/^[-_A-Za-z0-9]+$/.test(s)) return false;
   try {
     const bytes = unb64url(s);
-    return bytes.length === 32 && b64url(bytes) === s;
+    return bytes.length === size && b64url(bytes) === s;
   } catch {
     return false;
   }

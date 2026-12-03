@@ -68,7 +68,7 @@ settle(payload, offer, vr, sealer):
 fail(code) = { success: false, errorReason: code, transaction: "", network: "helix:1", payer: e }
 ```
 
-- The endpoint keeps each issued offer by `nonce` until it expires and passes it to `/verify` and `/settle`. Offers are not stored in `genome.json`; after a restart they are gone and edits against them are `expired`.
+- The endpoint reconstructs the signed offer from its echoed fields and passes it to `/verify` and `/settle`. Unused offers do not need a store row and survive an endpoint restart until they expire.
 - The receipt is signed by the sealer, so any client can check who settled the edit and what root it produced.
 - `spent` keeps a used nonce until its offer expires; after that the offer is refused by its expiry anyway.
 - The receipt lookup runs before the parent check, so a retry after success gets the original receipt instead of `stale_parent`.

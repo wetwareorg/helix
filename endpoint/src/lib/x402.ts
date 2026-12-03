@@ -6,6 +6,7 @@ import type { Claim, Rna } from "./model";
 export type OfferInfo = {
   id: string; parent: string; count: number; endpoint: string;
   nonce: string; expires: string; offerSig: string;
+  refusal?: string;
 };
 
 export type Offer = {

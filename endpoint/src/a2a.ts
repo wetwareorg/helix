@@ -3,7 +3,10 @@
 // equivalent /wiki request and wrapping the HTTP result in an agent Message. No task
 // is ever created, so every answer is a Message. A data part holding a msg/1 message is
 // answered by POST /msg, and the reply message is the answer's data part.
-import { MAX_BODY, readBody } from "./lib/x402";
+import type { Json } from "./lib/jcs";
+import { isId } from "./lib/model";
+import { MAX_BODY, b64json, readBody, unb64json } from "./lib/x402";
+import { MAX_EDITS, MSG, countEdits } from "./msg";
 
 type Dispatch = (request: Request) => Promise<Response>;
 
@@ -17,6 +20,7 @@ type Message = {
 };
 
 export const A2A_VERSION = "1.0";
+const MAX_RPC_BATCH = 16;
 
 const ERR = {
   parse: [-32700, "Invalid JSON payload"],
@@ -33,13 +37,9 @@ type Id = string | number | null;
 
 type Reply = Record<string, unknown>;
 
-function rpcError(id: Id, which: keyof typeof ERR, reason?: string): Reply {
+function rpcError(id: Id, which: keyof typeof ERR): Reply {
   const [code, message] = ERR[which];
-  const error: Record<string, unknown> = { code, message };
-  if (reason) {
-    error.data = [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason, domain: "getwetware.xyz" }];
-  }
-  return { jsonrpc: "2.0", id, error };
+  return { jsonrpc: "2.0", id, error: { code, message } };
 }
 
 function rpcResult(id: Id, result: unknown): Reply {
@@ -66,7 +66,7 @@ export function askOf(message: unknown): HelixAsk | null {
         typeof d.payment === "string"
           ? d.payment
           : d.payment && typeof d.payment === "object"
-            ? btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(d.payment))))
+            ? b64json(d.payment as Json)
             : undefined;
       return { skill, id: d.id, accept: d.accept === "json" ? "json" : undefined, payment };
     }
@@ -79,28 +79,24 @@ export function askOf(message: unknown): HelixAsk | null {
   return null;
 }
 
-/** A msg/N message (docs/speak-protocol.md) carried in a data part, or null; msg/1 is preferred; /msg refuses N != 1. */
-export function msgOf(message: unknown): Record<string, unknown> | null {
+function messageVersion(data: unknown): string | undefined {
+  const helix = (data as { helix?: unknown } | null)?.helix;
+  return typeof helix === "string" && helix.startsWith("msg/") ? helix : undefined;
+}
+
+/** A msg/N message or batch carried in a data part, with msg/1 preferred. */
+export function msgOf(message: unknown): unknown {
   const parts = (message as { parts?: unknown })?.parts;
   if (!Array.isArray(parts)) return null;
-  const msgs = (parts as Part[])
-    .map((p) => p?.data as Record<string, unknown> | undefined)
-    .filter((d): d is Record<string, unknown> =>
-      !!d && typeof d === "object" && !Array.isArray(d) && typeof d.helix === "string" && d.helix.startsWith("msg/"));
-  return msgs.find((d) => d.helix === "msg/1") ?? msgs[0] ?? null;
+  const data = (parts as Part[]).map((p) => p?.data);
+  const contains = (d: unknown, version?: string): boolean => {
+    const matches = (m: unknown) => version ? messageVersion(m) === version : messageVersion(m) !== undefined;
+    return Array.isArray(d) ? d.some(matches) : matches(d);
+  };
+  return data.find((d) => contains(d, MSG)) ?? data.find((d) => contains(d)) ?? null;
 }
 
 const KEEP = ["Helix-Root", "Helix-Renderer", "Helix-Disclaimer", "Helix-Content", "Retry-After"];
-
-function decodeB64Json(s: string | null): unknown {
-  if (!s) return undefined;
-  try {
-    const raw = atob(s);
-    return JSON.parse(new TextDecoder().decode(Uint8Array.from(raw, (c) => c.charCodeAt(0))));
-  } catch {
-    return undefined;
-  }
-}
 
 /** Wrap one HTTP answer from the wiki as the parts of an agent Message. */
 export async function partsOf(res: Response): Promise<Part[]> {
@@ -110,8 +106,9 @@ export async function partsOf(res: Response): Promise<Part[]> {
     if (v !== null) headers[h] = v;
   }
   const meta: Record<string, unknown> = { status: res.status, headers };
-  const settle = decodeB64Json(res.headers.get("PAYMENT-RESPONSE"));
-  if (settle !== undefined) meta.settle = settle;
+  const receipt = res.headers.get("PAYMENT-RESPONSE");
+  const settle = receipt ? unb64json(receipt) : null;
+  if (settle !== null) meta.settle = settle;
 
   const type = res.headers.get("content-type") ?? "";
   const text = await res.text();
@@ -132,10 +129,10 @@ export async function partsOf(res: Response): Promise<Part[]> {
 
 export async function a2a(request: Request, origin: string, dispatch: Dispatch): Promise<Response> {
   if (!versionOk(request.headers.get("A2A-Version") ?? new URL(request.url).searchParams.get("A2A-Version"))) {
-    return Response.json(rpcError(null, "version", "a2a_version"));
+    return Response.json(rpcError(null, "version"));
   }
   const raw = await readBody(request, MAX_BODY);
-  if (raw === null) return Response.json(rpcError(null, "request", "too_large"));
+  if (raw === null) return Response.json(rpcError(null, "request"));
   let body: unknown;
   try {
     body = JSON.parse(raw);
@@ -144,7 +141,16 @@ export async function a2a(request: Request, origin: string, dispatch: Dispatch):
   }
   // A JSON-RPC batch is answered in order, one call after another, so edits keep their order.
   if (Array.isArray(body)) {
-    if (body.length === 0) return Response.json(rpcError(null, "request"));
+    if (body.length === 0 || body.length > MAX_RPC_BATCH) return Response.json(rpcError(null, "request"));
+    let edits = 0;
+    for (const call of body as (Call | null)[]) {
+      if (call?.jsonrpc !== "2.0" || call.method !== "SendMessage") continue;
+      const message = call.params?.message;
+      const speech = msgOf(message);
+      edits += speech !== null ? countEdits(Array.isArray(speech) ? speech : [speech]) :
+        askOf(message)?.skill === "edit" ? 1 : 0;
+      if (edits > MAX_EDITS) return Response.json(rpcError(null, "request"));
+    }
     const replies: Reply[] = [];
     for (const call of body) replies.push(await one(call, origin, dispatch));
     return Response.json(replies);
@@ -164,7 +170,7 @@ async function one(call: unknown, origin: string, dispatch: Dispatch): Promise<R
       break;
     case "GetTask":
     case "CancelTask":
-      return rpcError(id, "task", "no_tasks");
+      return rpcError(id, "task");
     case "ListTasks":
     {
       const asked = Number((rpc.params as { pageSize?: unknown } | undefined)?.pageSize);
@@ -187,7 +193,7 @@ async function one(call: unknown, origin: string, dispatch: Dispatch): Promise<R
   const message = rpc.params?.message as Message | undefined;
   const speech = msgOf(message);
   if (message && speech !== null) {
-    if (typeof message.taskId === "string" && message.taskId !== "") return rpcError(id, "task", "no_tasks");
+    if (typeof message.taskId === "string" && message.taskId !== "") return rpcError(id, "task");
     const res = await dispatch(
       new Request(`${origin}/msg`, {
         method: "POST",
@@ -204,8 +210,8 @@ async function one(call: unknown, origin: string, dispatch: Dispatch): Promise<R
     return rpcResult(id, { message: reply });
   }
   const ask = askOf(message);
-  if (!message || !ask) return rpcError(id, "params", "need_helix_request");
-  if (typeof message.taskId === "string" && message.taskId !== "") return rpcError(id, "task", "no_tasks");
+  if (!message || !ask || !isId(ask.id)) return rpcError(id, "params");
+  if (typeof message.taskId === "string" && message.taskId !== "") return rpcError(id, "task");
 
   // A client that accepts JSON but not Markdown gets the locus.
   const modes = (rpc.params?.configuration as { acceptedOutputModes?: unknown } | undefined)?.acceptedOutputModes;

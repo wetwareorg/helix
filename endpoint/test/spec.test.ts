@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { jcs } from "../src/lib/jcs";
 import { cid, claimShapeError, predicateError, rootEmpty, rootOf, type Claim } from "../src/lib/model";
-import { render } from "../src/lib/render";
+import { classify, render } from "../src/lib/render";
 import { buildIndex } from "../src/lib/og";
 import { sha256hex } from "../src/lib/crypto";
 import { utf8 } from "../src/lib/bytes";
@@ -47,6 +47,17 @@ describe("contract §3 algebra", () => {
 });
 
 describe("claim validation", () => {
+  it("requires canonical template signatures and disallows scratch attestations", () => {
+    const claim = label("uniprot:P00533", "EGFR");
+    const attestation = { reader: "A".repeat(43), read: "second-read", sig: "A".repeat(86) };
+    expect(claimShapeError({ ...claim, attest: [attestation] })).toBeNull();
+    for (const sig of ["A".repeat(85), "A".repeat(86) + "=", "A".repeat(85) + "B"]) {
+      expect(claimShapeError({ ...claim, attest: [{ ...attestation, sig }] })).toBe("bad_claim");
+    }
+    expect(claimShapeError({
+      ...claim, strand: "scratch", pin: null, read: "unread", attest: [attestation],
+    })).toBe("bad_claim");
+  });
   it("refuses a field outside §1 with reverse_flow", () => {
     const c = { ...label("uniprot:P00533", "EGFR"), markdown: "# page" };
     expect(claimShapeError(c)).toBe("reverse_flow");
@@ -86,6 +97,16 @@ describe("claim validation", () => {
 });
 
 describe("rendering", () => {
+  it("keeps a refutation counted when a lower read refutes it", async () => {
+    const claim = label("uniprot:P00533", "EGFR");
+    const first = { ...claim, predicate: "refutes", object: { cid: await cid(claim) } };
+    const second: Claim = { ...first, object: { cid: await cid(first) }, read: "abstract-read" };
+    const weak = await classify([claim, first, second]);
+    expect(weak.counted).toEqual([false, true, true]);
+    expect(weak.disputed.size).toBe(0);
+    const equal = await classify([claim, first, { ...second, read: first.read }]);
+    expect(equal.counted).toEqual([true, false, true]);
+  });
   it("renders the EGFR protein page from genome.json", async () => {
     const id = "uniprot:P00533";
     const page = await render(id, GENOME_SEED.loci[id], DISCLAIMER);

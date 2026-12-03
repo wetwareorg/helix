@@ -1,7 +1,7 @@
 // systems/serve-endpoint.md §Rendering: protein is made from DNA at request time.
 import { CHECKED, cid, readRank, type Claim, type Locus } from "./model";
 
-export const RENDERER = "1";
+export const RENDERER = "2";
 
 const VERB: Record<string, string> = {
   "same-as": "is the same as",
@@ -56,7 +56,8 @@ export async function classify(claims: Claim[]): Promise<Sections> {
     if (c.predicate !== "refutes" || !live[i]) continue;
     const target = index.get(("cid" in c.object ? c.object.cid : "") as string);
     if (target === undefined) continue;
-    if (claims[target].predicate === "refutes" && readRank(c.read) >= readRank(claims[target].read)) {
+    if (claims[target].predicate === "refutes") {
+      if (readRank(c.read) < readRank(claims[target].read)) continue;
       live[target] = false;
     }
     if (readRank(c.read) >= CHECKED) refuted.add(target);
