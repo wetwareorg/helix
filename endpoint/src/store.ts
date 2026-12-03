@@ -5,7 +5,7 @@ import { isId, type Claim, type Code, type Genome, type Locus } from "./lib/mode
 import { isStamp, verifyStamp } from "./lib/bit";
 import { hex, unhex } from "./lib/bytes";
 import { checkClaims, locusRoot, project, unionClaims, MAX_CLAIMS } from "./lib/claim-git";
-import { EMPTY, eid, GitRefusal, join, root, step, vid, type Graph } from "./lib/git";
+import { EMPTY, eid, GitRefusal, join, root, step, vid, type Edge, type Graph, type Vertex } from "./lib/git";
 import { joinCut, PortRefusal, portId, type PortEdge } from "./lib/port";
 import { INDEX, answerGraph, answerIndex, answerWant, indexHeads, isGraphId, type Want } from "./msg";
 
@@ -31,7 +31,6 @@ export type JoinResult = { code: Code } | {
   root: string; previous: string; delta: string; step: string; count: number;
 };
 type StoredPage = Locus & { format: "git/1" };
-type StoredGraph = { graph: Graph; root: string };
 type ChallengeRecord = [challenge: string, expires: number];
 type Challenge = { scope: string; challenge: string; expires: number; bits: number };
 
@@ -86,8 +85,12 @@ export class Store extends DurableObject<SealerEnv> {
   async want(message: Want) {
     if (message.id === INDEX) return answerIndex(message, await this.indexSnapshot());
     if (isGraphId(message.id)) {
-      const raw = await this.ctx.storage.get<StoredGraph>("graph:" + message.id);
-      return answerGraph(message, raw?.graph ?? EMPTY, raw?.root ?? root(EMPTY));
+      const key = "graph:" + message.id;
+      return this.serial(key, async () => {
+        const { head, vertices, edges } = await this.graphRows(message.id, key);
+        return answerGraph(message, { vertices: [...vertices.values()], edges: [...edges.values()] },
+          head ?? root(EMPTY));
+      });
     }
     return answerWant(message, await this.locus(message.id));
   }
@@ -361,13 +364,25 @@ export class Store extends DurableObject<SealerEnv> {
     if (!isGraphId(id)) return { code: "bad_id" };
     const key = "graph:" + id;
     return this.serial(key, async () => {
-      const current = await this.ctx.storage.get<StoredGraph>(key);
+      const { head, vertices, edges } = await this.graphRows(id, key);
       try {
-        const { graph, previousRoot, deltaRoot, nextRoot, bytes } = step(current?.graph ?? EMPTY, delta);
-        if (!current || current.root !== nextRoot) {
-          await this.ctx.storage.put({
-            [key]: { graph, root: nextRoot } satisfies StoredGraph,
-            ["graph-index:" + id]: nextRoot,
+        const current = { vertices: [...vertices.values()], edges: [...edges.values()] };
+        const { graph, previousRoot, deltaRoot, nextRoot, bytes } = step(current, delta);
+        if (head !== nextRoot) {
+          const writes = new Map<string, Vertex | Edge | string>();
+          for (const vertex of delta.vertices) {
+            const row = key + ":v:" + vid(vertex);
+            if (!vertices.has(row)) writes.set(row, vertex);
+          }
+          for (const edge of delta.edges) {
+            const row = key + ":e:" + eid(edge);
+            if (!edges.has(row)) writes.set(row, edge);
+          }
+          writes.set("graph-index:" + id, nextRoot);
+          const entries = [...writes];
+          await this.ctx.storage.transaction(async txn => {
+            for (let i = 0; i < entries.length; i += 128)
+              await txn.put(Object.fromEntries(entries.slice(i, i + 128)));
           });
           this.syncIndex = undefined;
         }
@@ -377,6 +392,16 @@ export class Store extends DurableObject<SealerEnv> {
         throw e;
       }
     });
+  }
+
+  private async graphRows(id: string, key: string) {
+    const storage = this.ctx.storage;
+    const [head, vertices, edges] = await Promise.all([
+      storage.get<string>("graph-index:" + id),
+      storage.list<Vertex>({ prefix: key + ":v:" }),
+      storage.list<Edge>({ prefix: key + ":e:" }),
+    ]);
+    return { head, vertices, edges };
   }
 
   async dahSummary() {

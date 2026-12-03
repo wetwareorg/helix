@@ -8,6 +8,7 @@ import portVectors from "../../critic/vectors/port-1.json";
 import { spawnSync } from "node:child_process";
 import { env as processEnv } from "node:process";
 import { URL as NodeURL } from "node:url";
+import { serialize } from "node:v8";
 import endpoint from "../src/endpoint";
 import sealer from "../src/sealer";
 import verifier from "../src/verifier";
@@ -39,13 +40,18 @@ vi.mock("cloudflare:workers", () => ({
 class FakeStorage {
   m = new Map<string, unknown>();
   alarm: number | null = null;
+  constructor(private maxValueBytes = Infinity) {}
   async get(k: string | string[]) {
     if (Array.isArray(k)) return new Map(k.filter((x) => this.m.has(x)).map((x) => [x, structuredClone(this.m.get(x))]));
     return structuredClone(this.m.get(k));
   }
   async put(k: string | Record<string, unknown>, v?: unknown) {
-    if (typeof k === "string") this.m.set(k, structuredClone(v));
-    else for (const [a, b] of Object.entries(k)) this.m.set(a, structuredClone(b));
+    const entries = typeof k === "string" ? [[k, v] as const] : Object.entries(k);
+    for (const [key, value] of entries) {
+      if (this.maxValueBytes !== Infinity && serialize(value).byteLength > this.maxValueBytes)
+        throw new RangeError(`Durable Object value too large: ${key}`);
+    }
+    for (const [key, value] of entries) this.m.set(key, structuredClone(value));
   }
   async delete(k: string | string[]) {
     for (const x of Array.isArray(k) ? k : [k]) this.m.delete(x);
@@ -191,8 +197,34 @@ it("admits root-stamped raw graphs, verifies IDs and D1–D6, and serves lossles
     .toMatchObject({ type: "joined", result: { step: step(base, increment).bytes } });
 });
 
-function mirror(name: string, port?: { PORT_PINS: Record<string, string>; PORT_LEVELS: Record<string, string> }) {
-  const storage = new FakeStorage();
+it("keeps accepting and serving a raw graph larger than the SQLite DO value limit", async () => {
+  const maxValueBytes = 8 * 1024 * 1024;
+  const a = mirror("large-graph", undefined, new FakeStorage(maxValueBytes));
+  const id = "git:large";
+  const vertices = [0, 1].map(rank => ({ id: `vertex:${rank}`, rank, payload: "01".repeat(32) }));
+  const edge = (i: number) => ({
+    label: `${i}:${"x".repeat(200 * 1024)}`,
+    src: [{ vid: vid(vertices[0]), rank: 0 }], tgt: [{ vid: vid(vertices[1]), rank: 1 }], proof: "02".repeat(32),
+  });
+  const prior = { vertices, edges: Array.from({ length: 40 }, (_, i) => edge(i)) };
+  const delta = { vertices: [], edges: [edge(40)] };
+  const graph = { vertices, edges: [...prior.edges, ...delta.edges] };
+  const previous = root(prior), head = root(graph);
+  expect(serialize({ graph: prior, root: previous }).byteLength).toBeLessThan(maxValueBytes);
+  expect(serialize({ graph, root: head }).byteLength).toBeGreaterThan(maxValueBytes);
+  expect(await a.db.graphJoin(id, prior)).toMatchObject({ root: previous });
+  const input: GraphAppend = { helix: MSG, type: "append", id, delta: wireGraph(delta), stamp: null };
+  const submitted = stamped(input, await a.postage(id, root(delta)));
+  expect(new TextEncoder().encode(submitted).byteLength).toBeLessThan(256 * 1024);
+  expect(await a.post(submitted)).toMatchObject({ type: "joined", result: { previous, root: head } });
+  const fresh = new Store({ storage: a.storage } as never, {} as never);
+  expect(await fresh.want({ helix: MSG, type: "want", id, root: head })).toMatchObject({ type: "same", root: head });
+  expect(await fresh.want({ helix: MSG, type: "want", id, at: head, limit: 1 }))
+    .toMatchObject({ type: "have", root: head, keys: [{ edge: expect.anything() }], next: expect.any(String) });
+}, 30_000);
+
+function mirror(name: string, port?: { PORT_PINS: Record<string, string>; PORT_LEVELS: Record<string, string> },
+  storage = new FakeStorage()) {
   const db = new Store({ storage } as never, {} as never);
   const shards = new Map([["genome", { db, storage }]]);
   const storeEnv = { STORE: { idFromName: (name: string) => name, get: (name: string) => {
