@@ -18,8 +18,8 @@ import { hex } from "../src/lib/bytes";
 import type { Claim, Locus } from "../src/lib/model";
 import { pinDigest } from "../src/lib/pins";
 import { encodePort, portId, type PortEdge } from "../src/lib/port";
-import { reconcile, reconcileIndex } from "../src/mirror";
-import { INDEX, MSG, stamped, type Append, type PortAppend, type Reply, type Want } from "../src/msg";
+import { fetchGraph, reconcile, reconcileIndex } from "../src/mirror";
+import { INDEX, MSG, stamped, wireGraph, type Append, type GraphAppend, type PortAppend, type Reply, type Want } from "../src/msg";
 import sealConfig from "../wrangler.sealer.jsonc?raw";
 import verifyConfig from "../wrangler.verifier.jsonc?raw";
 import endpointConfig from "../wrangler.jsonc?raw";
@@ -70,6 +70,34 @@ class FakeStorage {
 const id = "hgnc:3236";
 const scratch = (lit: string): Claim => ({ subject: id, predicate: "length", object: { lit },
   strand: "scratch", pin: null, read: "unread" });
+
+it("admits root-stamped raw graphs, verifies IDs and D1–D6, and serves lossless graph proofs", async () => {
+  const a = mirror("raw");
+  const id = "dna:bc3526c34da04446936aba933f096ef1";
+  const base = { vertices: [{ id, rank: 1n << 63n, payload: "01".repeat(32) }], edges: [] };
+  const delta = wireGraph(base);
+  const append: GraphAppend = { helix: MSG, type: "append", id, delta, stamp: null };
+  const stamp = await a.postage(id, root(base));
+  const send = (delta: GraphAppend["delta"], stamp: Awaited<ReturnType<typeof a.postage>>) =>
+    a.post(stamped({ ...append, delta }, stamp));
+  const joined = await send(delta, stamp);
+  expect(joined).toMatchObject({ type: "joined", result: { root: root(base), step: step(EMPTY, base).bytes } });
+  expect(await send(delta, stamp)).toMatchObject({ type: "refuse", code: "stale_challenge" });
+  expect(await fetchGraph(id, root(base), a)).toEqual(base);
+
+  const badId = wireGraph(base);
+  badId.vertices[0].vid = "00".repeat(32);
+  expect(await send(badId, await a.postage(id, root(base)))).toMatchObject({ type: "refuse", code: "root_mismatch" });
+  const badEdge = { vertices: [], edges: [{ label: "empty", src: [], tgt: [], proof: "00".repeat(32) }] };
+  expect(await send(wireGraph(badEdge), await a.postage(id, root(badEdge))))
+    .toMatchObject({ type: "refuse", code: "empty_sources" });
+  const next = { id: "surf:next", rank: (1n << 63n) + 1n, payload: "02".repeat(32) };
+  const increment = { vertices: [next], edges: [{ label: "next", proof: "00".repeat(32),
+    src: [{ rank: base.vertices[0].rank, vid: vid(base.vertices[0]) }], tgt: [{ rank: next.rank, vid: vid(next) }],
+  }] };
+  expect(await send(wireGraph(increment), await a.postage(id, root(increment))))
+    .toMatchObject({ type: "joined", result: { step: step(base, increment).bytes } });
+});
 
 function mirror(name: string, port?: { PORT_PINS: Record<string, string>; PORT_LEVELS: Record<string, string> }) {
   const storage = new FakeStorage();

@@ -1,24 +1,12 @@
 import { claimPayload, claimVertex, project, unionClaims } from "./lib/claim-git";
-import { EMPTY, branchHash, eid, graphHead, HASH, join, root, trie, verifyProof, vid, type Edge, type Graph, type Proof, type Vertex, type Trie } from "./lib/git";
+import { EMPTY, branchHash, eid, graphHead, HASH, join, root, trie, verifyProof, vid, type Graph, type Proof, type Trie } from "./lib/git";
 import { claimShapeError, isId, predicateError, type Claim } from "./lib/model";
-import { fields, INDEX, indexHeads, MSG, type Want } from "./msg";
+import { checkEdge, checkVertex, fields, INDEX, indexHeads, MSG, parseMsgJson, type Want } from "./msg";
 
 export type Mirror = { url: string; fetch(request: Request): Promise<Response> };
 const hash = (value: unknown): value is string => typeof value === "string" && HASH.test(value);
 const ZERO = "00".repeat(32);
 const common = ["helix", "type", "id", "root"];
-
-function checkVertex(x: unknown): x is Vertex {
-  return fields(x, ["id", "rank", "payload"]) && typeof x.id === "string" &&
-    /^[A-Za-z0-9_.:/-]{1,128}$/.test(x.id) && Number.isSafeInteger(x.rank) && Number(x.rank) >= 0 && hash(x.payload);
-}
-
-function checkEdge(x: unknown): x is Edge {
-  const refs = (values: unknown) => Array.isArray(values) && values.every(ref =>
-    fields(ref, ["vid", "rank"]) && hash(ref.vid) && Number.isSafeInteger(ref.rank) && Number(ref.rank) >= 0);
-  return fields(x, ["label", "src", "tgt", "proof"]) && typeof x.label === "string" &&
-    hash(x.proof) && refs(x.src) && refs(x.tgt);
-}
 
 function checkProof(x: unknown): x is Proof {
   return Array.isArray(x) && x.length <= 256 && x.every(p => fields(p, ["side", "sibling"]) &&
@@ -48,7 +36,34 @@ async function send(want: Want, mirror: Mirror): Promise<unknown> {
   const response = await mirror.fetch(new Request(mirror.url, { method: "POST", redirect: "error",
     headers: { "content-type": "application/json" }, body: JSON.stringify(want) }));
   if (!response.ok) throw new Error("unavailable");
-  return response.json();
+  return parseMsgJson(await response.text());
+}
+
+export async function fetchGraph(id: string, head: string, mirror: Mirror): Promise<Graph> {
+  const graph: Graph = { vertices: [], edges: [] };
+  let after: string | undefined;
+  let last = "";
+  do {
+    const page = await send({ helix: MSG, type: "want", id, at: head, ...(after && { after }) }, mirror);
+    if (!fields(page, [...common, "vertices", "edges", "keys", "next"]) ||
+      page.helix !== MSG || page.type !== "have" || page.id !== id || page.root !== head ||
+      !hash(page.vertices) || !hash(page.edges) || graphHead(page.vertices, page.edges) !== head ||
+      !Array.isArray(page.keys) || page.keys.length > 32) throw new Error("root_mismatch");
+    for (const entry of page.keys) {
+      if (typeof entry?.key !== "string" || entry.key <= last) throw new Error("root_mismatch");
+      const kind = entry.key[0] === "e" ? "e" : "v";
+      const verified = checkedEntry(entry, id, kind === "e" ? page.edges : page.vertices, kind, false);
+      if (verified.edge) graph.edges.push(verified.edge);
+      if (verified.vertex && !Object.hasOwn(entry, "claim")) graph.vertices.push(verified.vertex);
+      else if (!verified.edge) throw new Error("root_mismatch");
+      last = entry.key;
+    }
+    if (page.next !== null && (!page.keys.length || page.next !== last)) throw new Error("root_mismatch");
+    after = page.next === null ? undefined : last;
+  } while (after);
+  const validated = join(EMPTY, graph);
+  if (root(validated) !== head) throw new Error("root_mismatch");
+  return validated;
 }
 
 async function readBranch(mirror: Mirror, id: string, head: string, kind: "e" | "v", path: string, digest: string) {

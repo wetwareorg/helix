@@ -184,6 +184,18 @@
           },
           "required": ["helix", "type", "id", "edge", "stamp"],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": { "const": "msg/1" },
+            "type": { "const": "append" },
+            "id": { "type": "string" },
+            "delta": { "$ref": "#/$defs/gitGraph" },
+            "stamp": { "$ref": "#/$defs/stamp" }
+          },
+          "required": ["helix", "type", "id", "delta", "stamp"],
+          "additionalProperties": false
         }
       ]
     },
@@ -200,6 +212,52 @@
       "additionalProperties": false
     },
     "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "gitRank": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+    "gitRef": {
+      "type": "object",
+      "properties": {
+        "rank": { "$ref": "#/$defs/gitRank" },
+        "vid": { "$ref": "#/$defs/hash" }
+      },
+      "required": ["rank", "vid"],
+      "additionalProperties": false
+    },
+    "gitGraph": {
+      "type": "object",
+      "properties": {
+        "vertices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9_.:/-]{1,128}(?![\\s\\S])$" },
+              "payload": { "$ref": "#/$defs/hash" },
+              "rank": { "$ref": "#/$defs/gitRank" },
+              "vid": { "$ref": "#/$defs/hash" }
+            },
+            "required": ["id", "payload", "rank", "vid"],
+            "additionalProperties": false
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "eid": { "$ref": "#/$defs/hash" },
+              "label": { "type": "string" },
+              "proof": { "$ref": "#/$defs/hash" },
+              "src": { "type": "array", "items": { "$ref": "#/$defs/gitRef" } },
+              "tgt": { "type": "array", "items": { "$ref": "#/$defs/gitRef" } }
+            },
+            "required": ["eid", "label", "proof", "src", "tgt"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["vertices", "edges"],
+      "additionalProperties": false
+    },
     "portEdge": {
       "type": "object",
       "properties": {

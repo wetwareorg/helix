@@ -3,12 +3,12 @@ import { wantsJson } from "./lib/accept";
 import { appendPayload, checkClaims, project } from "./lib/claim-git";
 import { utf8 } from "./lib/bytes";
 import { sha256hex } from "./lib/crypto";
-import { root } from "./lib/git";
+import { eid, root, vid } from "./lib/git";
 import { isId, type Code } from "./lib/model";
 import { portId } from "./lib/port";
 import { RENDERER, render } from "./lib/render";
 import { challengeStore, portStore, promotionStore, store, type Env as StoreEnv, type JoinResult } from "./store";
-import { MSG, parseMsg, refuse, speak, type Append, type PortAppend, type Reply } from "./msg";
+import { MSG, msgResponse, parseMsg, refuse, speak, type Append, type GraphAppend, type PortAppend, type Reply } from "./msg";
 import msgRequestSchema from "./msg-request.schema.json";
 import msgReplySchema from "./msg-reply.schema.json";
 
@@ -26,7 +26,8 @@ export default {
       if (request.method === "GET") return Response.json(msgInterface(url));
       if (request.method !== "POST" || path !== "/msg") return error("bad_envelope", null, 405);
       return speak(request, { want: message => db.want(message), issue: id => challengeStore(env, id).issue(id),
-        append: message => append(message, env), port: message => appendPort(message, env) });
+        append: message => append(message, env), graph: message => appendGraph(message, env),
+        port: message => appendPort(message, env) });
     }
     if (path === "/msg/schema/request" || path === "/msg/schema/reply") {
       if (request.method !== "GET") return error("bad_envelope", null, 405);
@@ -56,8 +57,9 @@ export default {
         if (value !== null) query[key] = key !== "limit" ? value : /^[0-9]+$/.test(value) ? Number(value) : null;
       }
       const parsed = parseMsg(query);
-      const reply = parsed.type === "want" ? await db.want(parsed) : parsed;
-      return Response.json(reply, { headers: { "Helix-Content": "data" }, status: reply.type === "refuse"
+      const reply = parsed.type === "want" ? await db.want(parsed) :
+        parsed.type === "refuse" ? parsed : refuse(id, "bad_envelope");
+      return msgResponse(reply, { headers: { "Helix-Content": "data" }, status: reply.type === "refuse"
         ? reply.code === "root_mismatch" ? 409 : reply.code === "unknown_locus" ? 404 : 400 : 200 });
     }
     const locus = await db.locus(id);
@@ -108,6 +110,19 @@ async function appendPort({ id, edge, stamp }: PortAppend, env: Env): Promise<Re
   if (code) return refuse(id, code);
   const result = await portStore(env, id, edge.iface).portJoin(edge);
   return "code" in result ? refuse(id, result.code) : { helix: MSG, type: "port", id, result };
+}
+
+async function appendGraph({ id, delta, stamp }: GraphAppend, env: Env): Promise<Reply> {
+  const graph = {
+    vertices: delta.vertices.map(({ vid: _, ...vertex }) => vertex),
+    edges: delta.edges.map(({ eid: _, ...edge }) => edge),
+  };
+  const code = await challengeStore(env, id).admit(id, root(graph), stamp);
+  if (code) return refuse(id, code);
+  if (delta.vertices.some(vertex => vid(vertex) !== vertex.vid) || delta.edges.some(edge => eid(edge) !== edge.eid))
+    return refuse(id, "root_mismatch");
+  const result = await store(env).graphJoin(id, graph);
+  return "code" in result ? refuse(id, result.code) : { helix: MSG, type: "joined", id, result };
 }
 
 async function pageHeaders(root: string): Promise<Record<string, string>> {

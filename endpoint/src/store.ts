@@ -5,9 +5,9 @@ import { isId, type Claim, type Code, type Genome, type Locus } from "./lib/mode
 import { isStamp, verifyStamp } from "./lib/bit";
 import { hex, unhex } from "./lib/bytes";
 import { checkClaims, locusRoot, project, unionClaims, MAX_CLAIMS } from "./lib/claim-git";
-import { eid, GitRefusal, join, root, step, vid } from "./lib/git";
+import { EMPTY, eid, GitRefusal, join, root, step, vid, type Graph } from "./lib/git";
 import { joinCut, PortRefusal, portId, type PortEdge } from "./lib/port";
-import { INDEX, answerIndex, answerWant, indexHeads, type Want } from "./msg";
+import { INDEX, answerGraph, answerIndex, answerWant, indexHeads, type Want } from "./msg";
 
 export const INDEX_PAGES = 5000;
 const INDEX_CACHE_PAGES = 4;
@@ -31,6 +31,7 @@ export type JoinResult = { code: Code } | {
   root: string; previous: string; delta: string; step: string; count: number;
 };
 type StoredPage = Locus & { format: "git/1" };
+type StoredGraph = { graph: Graph; root: string };
 type ChallengeRecord = [challenge: string, expires: number];
 type Challenge = { scope: string; challenge: string; expires: number; bits: number };
 
@@ -84,14 +85,23 @@ export class Store extends DurableObject<SealerEnv> {
 
   async want(message: Want) {
     if (message.id === INDEX) return answerIndex(message, await this.indexSnapshot());
+    const raw = await this.ctx.storage.get<StoredGraph>("graph:" + message.id);
+    if (raw) return answerGraph(message, raw.graph, raw.root);
     return answerWant(message, await this.locus(message.id));
   }
 
   private syncIndex?: Promise<ReturnType<typeof indexHeads>>;
 
   private async indexSnapshot(): Promise<ReturnType<typeof indexHeads>> {
-    const pending = this.syncIndex ??= this.genome().then(({ loci }) =>
-      indexHeads(Object.fromEntries(Object.entries(loci).map(([id, locus]) => [id, locus.root]))));
+    const pending = this.syncIndex ??= (async () => {
+      await this.init();
+      const heads: Record<string, string> = {};
+      for (const id of (await this.pageIds(null, Infinity)).ids) {
+        const page = await this.ctx.storage.get<StoredGraph>("graph:" + id) ?? await this.locus(id);
+        if (page) heads[id] = page.root;
+      }
+      return indexHeads(heads);
+    })();
     try { return await pending; } catch (e) {
       if (this.syncIndex === pending) this.syncIndex = undefined;
       throw e;
@@ -311,6 +321,7 @@ export class Store extends DurableObject<SealerEnv> {
     if (!isId(id)) return { code: "bad_id" };
     if (claims.length > MAX_CLAIMS) return { code: "too_large" };
     return this.serial("locus:" + id, async () => {
+      if (await this.ctx.storage.get("graph:" + id)) return { code: "bad_envelope" };
       const current = await this.locus(id);
       const prior = current?.claims ?? [];
       const code = await checkClaims(id, claims, prior);
@@ -340,6 +351,29 @@ export class Store extends DurableObject<SealerEnv> {
           this.syncIndex = undefined;
         }
         return { root: joined.nextRoot, previous: joined.previousRoot, delta: joined.deltaRoot, step: joined.bytes, count: next.length };
+      } catch (e) {
+        if (e instanceof GitRefusal) return { code: e.code };
+        throw e;
+      }
+    });
+  }
+
+  async graphJoin(id: string, delta: Graph): Promise<JoinResult> {
+    if (!isId(id)) return { code: "bad_id" };
+    return this.serial("locus:" + id, async () => {
+      if (await this.locus(id)) return { code: "bad_envelope" };
+      const key = "graph:" + id;
+      const current = await this.ctx.storage.get<StoredGraph>(key);
+      try {
+        const { graph, previousRoot, deltaRoot, nextRoot, bytes } = step(current?.graph ?? EMPTY, delta);
+        if (!current || current.root !== nextRoot) {
+          await this.ctx.storage.put({
+            [key]: { graph, root: nextRoot } satisfies StoredGraph,
+            ...(!current && { ["idx:" + id]: 1 }),
+          });
+          this.syncIndex = undefined;
+        }
+        return { root: nextRoot, previous: previousRoot, delta: deltaRoot, step: bytes, count: graph.vertices.length };
       } catch (e) {
         if (e instanceof GitRefusal) return { code: e.code };
         throw e;
