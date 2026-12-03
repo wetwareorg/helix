@@ -186,5 +186,7 @@ export async function speak(request: Request, deps: Deps): Promise<Response> {
   if (!Array.isArray(input)) return Response.json(await answer(input, deps));
   if (!input.length || input.length > MAX_BATCH || input.filter(m => m?.type === "append").length > MAX_APPENDS)
     return Response.json(refuse(null, input.length ? "too_large" : "empty"), { status: 400 });
-  return Response.json(await Promise.all(input.map(m => answer(m, deps))));
+  const replies: Reply[] = [];
+  for (const message of input) replies.push(await answer(message, deps));
+  return Response.json(replies);
 }

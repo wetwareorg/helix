@@ -163,6 +163,16 @@ describe("git/1 and bit/1 endpoint integration", () => {
     expect(await a.db.index()).not.toBe(before);
   });
 
+  it("reads the new head after a successful append in the same batch", async () => {
+    const a = mirror("a"), claims = [scratch("1666")];
+    const before = (await a.locus()).root;
+    const append = { helix: MSG, type: "append", id, claims, stamp: await a.stamp(claims) };
+    const want = { helix: MSG, type: "want", id, root: before };
+    const [joined, read] = await a.post([append, want]) as unknown as Reply[];
+    if (joined.type !== "joined") throw new Error(JSON.stringify(joined));
+    expect(read).toMatchObject({ type: "have", root: joined.result.root });
+  });
+
   it("joins scratch immediately while a template pin is checked on the verifier binding", async () => {
     const a = mirror("a");
     const url = "https://rest.genenames.org/fetch/hgnc_id/3236";

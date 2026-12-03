@@ -10,6 +10,7 @@ Send JSON to `POST /msg`. Every request and reply has `helix: "msg/1"`, a `type`
 a page `id` (null for a refusal without a page). The
 [request](../endpoint/src/msg-request.schema.json) and [reply](../endpoint/src/msg-reply.schema.json)
 schemas are closed. A batch of up to 32 requests has at most four appends.
+Requests in a batch are processed in order.
 No field carries sender-supplied shallow-net weights or levels.
 
 | Request | Fields beyond the common fields | Reply |
