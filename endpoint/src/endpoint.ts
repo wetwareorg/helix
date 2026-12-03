@@ -72,20 +72,29 @@ async function append(message: Append, env: Env, ctx: ExecutionContext): Promise
   const { id, claims, stamp, delta } = message;
   const code = await store(env).admit(id, claims, stamp);
   if (code) return refuse(id, code);
-  const prior = (await store(env).locus(id))?.claims ?? [];
-  const invalid = await checkClaims(id, claims, prior);
+  const prior = await store(env).locus(id);
+  const invalid = await checkClaims(id, claims, prior?.claims ?? []);
   if (invalid) return refuse(id, invalid);
   const commitment = root(project(claims));
   if (delta && commitment !== delta) return refuse(id, "root_mismatch");
-  const body = JSON.stringify({ id, claims, delta: commitment });
+  let body = JSON.stringify({ id, claims, delta: commitment });
+  const seal = (body: string) => env.SEALER.fetch("https://sealer.invalid/join", { method: "POST", body });
   if (claims.some(claim => claim.strand === "template")) {
+    const scratch = claims.filter(claim => claim.strand === "scratch");
+    if (prior && scratch.length) {
+      const result = await seal(JSON.stringify({ id, claims: scratch, delta: root(project(scratch)) }));
+      const joined: JoinResult = await result.json();
+      if ("code" in joined) return refuse(id, joined.code);
+      const templates = claims.filter(claim => claim.strand === "template");
+      body = JSON.stringify({ id, claims: templates, delta: root(project(templates)) });
+    }
     ctx.waitUntil((async () => {
       const checked = await env.VERIFIER.fetch("https://verifier.invalid/check", { method: "POST", body });
-      if (checked.ok) await env.SEALER.fetch("https://sealer.invalid/join", { method: "POST", body });
+      if (checked.ok) await seal(body);
     })());
     return { helix: MSG, type: "pending", id, delta: commitment };
   }
-  const result = await env.SEALER.fetch("https://sealer.invalid/join", { method: "POST", body });
+  const result = await seal(body);
   const joined: JoinResult = await result.json();
   return "code" in joined ? refuse(id, joined.code) : { helix: MSG, type: "joined", id, result: joined };
 }

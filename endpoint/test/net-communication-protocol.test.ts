@@ -212,6 +212,27 @@ describe("git/1 and bit/1 endpoint integration", () => {
     }
   });
 
+  it("keeps valid scratch claims from a mixed append when its template pin fails", async () => {
+    const a = mirror("a"), draft = scratch("2778");
+    const lit = "Proposed name";
+    const template: Claim = { subject: id, predicate: "label", object: { lit }, strand: "template", read: "metadata-only",
+      pin: { source: "hgnc", url: "https://rest.genenames.org/fetch/hgnc_id/3236",
+        release: "test", field: "/response/docs/0/name", digest: await pinDigest(lit) } };
+    const source = vi.fn(async () => Response.json({ response: { docs: [{ name: "Different name" }] } }));
+    vi.stubGlobal("fetch", source);
+    try {
+      const claims = [draft, template];
+      expect(await a.append(claims, root(project(claims)))).toMatchObject({ type: "pending" });
+      const immediately = (await a.locus()).claims;
+      await Promise.all(a.pending);
+      expect(source).toHaveBeenCalledOnce();
+      expect(immediately).toContainEqual(draft);
+      expect((await a.locus()).claims).not.toContainEqual(template);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("publishes strict schemas, preserves the wiki read binding and leaves internal workers unadvertised", async () => {
     const a = mirror("a"), origin = new URL(a.url);
     const get = async (path: string) => a.fetch(new Request(new URL(path, origin)));

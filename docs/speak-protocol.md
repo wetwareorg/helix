@@ -48,7 +48,8 @@ challenge's minimum. Challenges expire and are consumed once after valid work.
 The optional `delta` binds the full graph projection of the request, not a
 required parent head. A joined reply returns the actual missing delta root and
 a 108-byte step. Template submissions are `pending` until their claims are visible
-through a read; a pending response is not proof of promotion.
+through a read; a pending response is not proof of promotion. On an existing page,
+valid scratch claims in a mixed submission join before template verification.
 
 ## Migration
 
