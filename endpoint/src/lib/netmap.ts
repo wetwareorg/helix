@@ -4,10 +4,10 @@
 
 import { sha256 } from "@noble/hashes/sha2.js";
 import { hex } from "./bytes";
-import { HASH } from "./git";
+import { graphHead, HASH, type Graph } from "./git";
 import { unpackWeb1, WebRefusal } from "./web";
-import { fetchGraph, type Mirror } from "../mirror";
-import { fields, MSG, parseMsgJson } from "../msg";
+import { fetchGraph, verifyEntry, type Mirror } from "../mirror";
+import { encodeMsgJson, fields, MSG, parseMsgJson, wireGraph } from "../msg";
 
 export type TransportTier = "direct" | "peer" | "blind";
 export type NetMapPeer = { id: string; url: string; tier: TransportTier };
@@ -20,36 +20,61 @@ export type NetMap = {
 };
 
 const TIER_RANK: Record<TransportTier, number> = { direct: 0, peer: 1, blind: 2 };
-const BANNED = ["oidc", "email", "scim", "node_key", "key_expiry", "pq_proof", "sig", "deny"];
+const BANNED = new Set(["oidc", "email", "scim", "node_key", "key_expiry", "pq_proof", "sig", "deny"]);
+const MAX_CANDIDATES = 256;
+const MAX_PIN_BYTES = 64 * 1024;
+const DEFAULT_NETCHECK_TIMEOUT_MS = 10_000;
+const ZERO = "00".repeat(32);
 
 export class NetMapRefusal extends Error {
-  constructor(readonly code: "bad_netmap" | "forbidden_field" | "empty_projection" | "unpinned" | "bad_weight" | "root_mismatch") {
+  constructor(readonly code: "bad_netmap" | "forbidden_field" | "empty_projection" | "unpinned" | "bad_weight" | "root_mismatch" | "too_large") {
     super(code);
+  }
+}
+
+function hasBannedField(value: unknown, depth = 0): boolean {
+  if (depth > 8 || !value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some(item => hasBannedField(item, depth + 1));
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    if (BANNED.has(key) || hasBannedField(child, depth + 1)) return true;
+  }
+  return false;
+}
+
+function isHttpsUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" && !u.username && !u.password;
+  } catch {
+    return false;
   }
 }
 
 export function validateNetMap(doc: unknown): NetMap {
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new NetMapRefusal("bad_netmap");
+  if (hasBannedField(doc)) throw new NetMapRefusal("forbidden_field");
   const obj = doc as Record<string, unknown>;
-  for (const key of BANNED) if (Object.hasOwn(obj, key)) throw new NetMapRefusal("forbidden_field");
   if (!fields(obj, ["format", "mirrors", "relays", "via_groups", "candidate_pins"]) || obj.format !== "netmap/1") {
     throw new NetMapRefusal("bad_netmap");
   }
   if (!Array.isArray(obj.mirrors) || obj.mirrors.length === 0) throw new NetMapRefusal("bad_netmap");
   const mirrorIds = new Set<string>();
   for (const m of obj.mirrors) {
-    if (!fields(m, ["id", "url", "tier"]) || typeof m.id !== "string" || typeof m.url !== "string" ||
+    if (!fields(m, ["id", "url", "tier"]) || typeof m.id !== "string" || !m.id.length || !isHttpsUrl(m.url) ||
       !(m.tier === "direct" || m.tier === "peer" || m.tier === "blind") || mirrorIds.has(m.id)) {
       throw new NetMapRefusal("bad_netmap");
     }
     mirrorIds.add(m.id);
   }
   if (!Array.isArray(obj.relays)) throw new NetMapRefusal("bad_netmap");
+  const relayIds = new Set<string>();
   for (const r of obj.relays) {
-    if (!fields(r, ["id", "url", "tier"]) || typeof r.id !== "string" || typeof r.url !== "string" ||
-      !(r.tier === "peer" || r.tier === "blind")) {
+    if (!fields(r, ["id", "url", "tier"]) || typeof r.id !== "string" || !r.id.length || !isHttpsUrl(r.url) ||
+      !(r.tier === "peer" || r.tier === "blind") || relayIds.has(r.id)) {
       throw new NetMapRefusal("bad_netmap");
     }
+    relayIds.add(r.id);
   }
   if (!obj.via_groups || typeof obj.via_groups !== "object" || Array.isArray(obj.via_groups)) {
     throw new NetMapRefusal("bad_netmap");
@@ -87,18 +112,50 @@ export class NetMapCache {
 
 export type TieredMirror = Mirror & { id: string; tier: TransportTier };
 
-/** Graded fallback (direct < peer < blind). Every reply is P17-verified via BLAKE3 trie proofs. */
-export async function fetchGraphWithFallback(id: string, head: string, peers: TieredMirror[]) {
+export type FallbackOptions = {
+  /** Minimum distinct-origin paths that must agree on full canonical graph bytes (set >= 2 under P == NP). */
+  minIndependentPaths?: number;
+};
+
+/**
+ * Graded fallback (direct < peer < blind). Every reply is verified via BLAKE3 trie proofs.
+ * When `minIndependentPaths >= 2`, requires byte-identical canonical graph agreement across
+ * distinct origins so a colliding blind relay cannot hijack content under P == NP.
+ */
+export async function fetchGraphWithFallback(
+  id: string,
+  head: string,
+  peers: TieredMirror[],
+  options?: FallbackOptions,
+): Promise<{ graph: Graph; via: string; tier: TransportTier; agreedVia: string[] }> {
+  const required = Math.max(1, options?.minIndependentPaths ?? 1);
   const ordered = [...peers].sort((a, b) => TIER_RANK[a.tier] - TIER_RANK[b.tier]);
   let lastError: unknown;
+  const seenOrigins = new Set<string>();
+  const byContent = new Map<string, { graph: Graph; via: string; tier: TransportTier; agreedVia: string[] }>();
+
   for (const peer of ordered) {
+    let origin: string;
+    try { origin = new URL(peer.url).origin; } catch { continue; }
+    if (required > 1 && seenOrigins.has(origin)) continue;
     try {
       const graph = await fetchGraph(id, head, peer);
-      return { graph, via: peer.id, tier: peer.tier };
+      seenOrigins.add(origin);
+      const canonical = encodeMsgJson(wireGraph(graph));
+      const group = byContent.get(canonical);
+      if (group) {
+        group.agreedVia.push(peer.id);
+        if (group.agreedVia.length >= required) return group;
+      } else {
+        const entry = { graph, via: peer.id, tier: peer.tier, agreedVia: [peer.id] };
+        if (required === 1) return entry;
+        byContent.set(canonical, entry);
+      }
     } catch (err) {
       lastError = err;
     }
   }
+  if (byContent.size > 1) throw new NetMapRefusal("root_mismatch");
   throw lastError ?? new Error("unavailable");
 }
 
@@ -117,28 +174,69 @@ export type NetCheckReport = {
   divergentRoots: string[];
 };
 
-/** Stateless multi-path probe detecting unreachable mirrors and P17 `same`-suppression. */
-export async function netcheck(id: string, localRoot: string, peers: TieredMirror[]): Promise<NetCheckReport> {
+const commonFields = ["helix", "type", "id", "root"];
+
+/** Stateless multi-path probe detecting unreachable mirrors and verified P17 `same`-suppression. */
+export async function netcheck(
+  id: string,
+  localRoot: string,
+  peers: TieredMirror[],
+  options?: { timeoutMs?: number },
+): Promise<NetCheckReport> {
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_NETCHECK_TIMEOUT_MS;
   const results = await Promise.all(peers.map(async (peer): Promise<NetCheckPeer> => {
     const start = Date.now();
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const res = await peer.fetch(new Request(peer.url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ helix: MSG, type: "want", id, root: localRoot, limit: 1 }),
-      }));
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error("timeout"));
+        }, timeoutMs);
+      });
+      const res = await Promise.race([
+        peer.fetch(new Request(peer.url, {
+          method: "POST",
+          redirect: "error",
+          signal: controller.signal,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ helix: MSG, type: "want", id, root: localRoot, limit: 1 }),
+        })),
+        timeout,
+      ]);
       const rttMs = Date.now() - start;
       if (!res.ok) return { id: peer.id, tier: peer.tier, ok: false, rttMs };
-      const body = parseMsgJson(await res.text()) as Record<string, unknown>;
-      if (body.type === "same" && typeof body.root === "string") {
-        return { id: peer.id, tier: peer.tier, ok: true, rttMs, replyType: "same", advertisedRoot: body.root };
+      const body = parseMsgJson(await Promise.race([res.text(), timeout]));
+      if (fields(body, commonFields) && body.helix === MSG && body.type === "same" &&
+        body.id === id && body.root === localRoot) {
+        return { id: peer.id, tier: peer.tier, ok: true, rttMs, replyType: "same", advertisedRoot: localRoot };
       }
-      if (body.type === "have" && typeof body.root === "string") {
+      if (fields(body, [...commonFields, "vertices", "edges", "keys", "next"]) &&
+        body.helix === MSG && body.type === "have" && body.id === id &&
+        typeof body.root === "string" && HASH.test(body.root) &&
+        typeof body.vertices === "string" && HASH.test(body.vertices) &&
+        typeof body.edges === "string" && HASH.test(body.edges) &&
+        graphHead(body.vertices, body.edges) === body.root &&
+        Array.isArray(body.keys) && body.keys.length <= 1) {
+        if (body.keys.length === 1) {
+          const first = body.keys[0];
+          const kind = typeof first?.key === "string" && first.key.startsWith("v:") ? "v" : "e";
+          verifyEntry(first, id, kind === "v" ? body.vertices : body.edges, kind, false);
+        } else if (body.vertices !== ZERO || body.edges !== ZERO) {
+          return { id: peer.id, tier: peer.tier, ok: false, rttMs };
+        }
         return { id: peer.id, tier: peer.tier, ok: true, rttMs, replyType: "have", advertisedRoot: body.root };
       }
-      return { id: peer.id, tier: peer.tier, ok: true, rttMs, replyType: "refuse" };
+      if (fields(body, ["helix", "type", "id", "code"]) && body.helix === MSG && body.type === "refuse" &&
+        (body.id === id || body.id === null) && typeof body.code === "string") {
+        return { id: peer.id, tier: peer.tier, ok: true, rttMs, replyType: "refuse" };
+      }
+      return { id: peer.id, tier: peer.tier, ok: false, rttMs };
     } catch {
       return { id: peer.id, tier: peer.tier, ok: false, rttMs: Date.now() - start };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }));
   const sawSame = results.some(r => r.ok && r.replyType === "same");
@@ -163,6 +261,11 @@ export class LocalPinRegistry {
   private readonly activePins = new Map<string, Uint8Array>();
 
   advertiseCandidate(iface: string, blob: Uint8Array): void {
+    if (!HASH.test(iface)) throw new NetMapRefusal("bad_netmap");
+    if (blob.length > MAX_PIN_BYTES) throw new NetMapRefusal("too_large");
+    if (!this.candidates.has(iface) && this.candidates.size >= MAX_CANDIDATES) {
+      this.candidates.delete(this.candidates.keys().next().value!);
+    }
     this.candidates.set(iface, blob);
   }
 

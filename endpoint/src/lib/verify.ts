@@ -44,7 +44,7 @@ class Fetcher {
   }
 }
 
-export async function checkPins(claims: Claim[], mirrors: string | undefined): Promise<Code | null> {
+export async function checkPins(claims: Claim[], mirrors: string | undefined, isNew = false): Promise<Code | null> {
   let paths: URL[];
   try {
     paths = (mirrors ?? "").split(",").map(path => new URL(path.trim()));
@@ -56,14 +56,14 @@ export async function checkPins(claims: Claim[], mirrors: string | undefined): P
     return "unavailable";
   let unavailable = false;
   for (const path of paths) {
-    const code = await checkPath(claims, path);
+    const code = await checkPath(claims, path, isNew);
     if (code === "unavailable") unavailable = true;
     else if (code) return code;
   }
   return unavailable ? "unavailable" : null;
 }
 
-async function checkPath(claims: Claim[], path: URL): Promise<Code | null> {
+async function checkPath(claims: Claim[], path: URL, isNew: boolean): Promise<Code | null> {
   const templates = claims.filter(c => c.strand === "template");
   for (const c of templates) {
     if (!c.pin) return "unpinned";
@@ -78,15 +78,16 @@ async function checkPath(claims: Claim[], path: URL): Promise<Code | null> {
     const got = pinned[i++];
     if (got === "too_many") return "too_large";
     if (got.state === "unavailable") return "unavailable";
-    if (got.state === "absent") return "evidence_mismatch";
+    const missingCode: Code = isNew && c.predicate === "label" ? "unknown_locus" : "evidence_mismatch";
+    if (got.state === "absent") return missingCode;
     const value = pointer(got.body, pin.field);
-    if (value === undefined) return "evidence_mismatch";
+    if (value === undefined) return missingCode;
     if ((await pinDigest(value)) !== pin.digest) return "hash_drift";
 
     const target = pinTarget(c);
     if (!target) return "bad_source";
     if (target.kind === "paper") {
-      if (c.predicate !== "cites" || !("id" in c.object) || c.object.id !== target.paper) return "evidence_mismatch";
+      if (c.predicate === "cites" && (!("id" in c.object) || c.object.id !== target.paper)) return "evidence_mismatch";
       if (String(value) !== target.ref) return "evidence_mismatch";
     } else if (!binds(c, value)) {
       return "evidence_mismatch";

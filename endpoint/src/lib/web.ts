@@ -117,39 +117,45 @@ function rdiv(a: bigint, b: bigint): bigint {
   return q;
 }
 
-let cachedSineTable: bigint[] | null = null;
-function sineTable(): bigint[] {
-  if (cachedSineTable) return cachedSineTable;
-  const n = Number(1n << SINE_BITS);
-  const p = 200n;
-  const quarter: bigint[] = new Array(n / 4 + 1);
-  for (let k = 0; k <= n / 4; k++) {
-    const x = (2n * PI * BigInt(k) << p) / (PI_SCALE << SINE_BITS);
-    let s = 0n;
-    let term = x;
-    let j = 1n;
-    while (term !== 0n) {
-      s += term;
-      const denom = ((j + 1n) * (j + 2n)) << (2n * p);
-      // Python floor division on negative numerators
-      const num = -term * x * x;
-      let next = num / denom;
-      if (num % denom !== 0n && num < 0n) next -= 1n;
-      term = next;
-      j += 2n;
-    }
-    quarter[k] = (s + (1n << (p - EXACT_Q - 1n))) >> (p - EXACT_Q);
+const SINE_N = Number(1n << SINE_BITS);
+const SINE_QUARTER = SINE_N / 4;
+const SINE_HALF = SINE_N / 2;
+const SINE_THREE_QUARTERS = (3 * SINE_N) / 4;
+const SINE_PREC = 200n;
+let cachedQuarterSin: BigInt64Array | null = null;
+
+function quarterSin(k: number): bigint {
+  if (!cachedQuarterSin) {
+    cachedQuarterSin = new BigInt64Array(SINE_QUARTER + 1);
+    cachedQuarterSin.fill(-1n);
   }
-  const out: bigint[] = new Array(n + 1);
-  for (let k = 0; k <= n; k++) {
-    const m = k % n;
-    if (m <= n / 4) out[k] = quarter[m];
-    else if (m <= n / 2) out[k] = quarter[n / 2 - m];
-    else if (m <= (3 * n) / 4) out[k] = -quarter[m - n / 2];
-    else out[k] = -quarter[n - m];
+  const hit = cachedQuarterSin[k];
+  if (hit >= 0n) return hit;
+  const x = (2n * PI * BigInt(k) << SINE_PREC) / (PI_SCALE << SINE_BITS);
+  let s = 0n;
+  let term = x;
+  let j = 1n;
+  while (term !== 0n) {
+    s += term;
+    const denom = ((j + 1n) * (j + 2n)) << (2n * SINE_PREC);
+    // Python floor division on negative numerators
+    const num = -term * x * x;
+    let next = num / denom;
+    if (num % denom !== 0n && num < 0n) next -= 1n;
+    term = next;
+    j += 2n;
   }
-  cachedSineTable = out;
-  return out;
+  const value = (s + (1n << (SINE_PREC - EXACT_Q - 1n))) >> (SINE_PREC - EXACT_Q);
+  cachedQuarterSin[k] = value;
+  return value;
+}
+
+function sineAt(k: number): bigint {
+  const m = k % SINE_N;
+  if (m <= SINE_QUARTER) return quarterSin(m);
+  if (m <= SINE_HALF) return quarterSin(SINE_HALF - m);
+  if (m <= SINE_THREE_QUARTERS) return -quarterSin(m - SINE_HALF);
+  return -quarterSin(SINE_N - m);
 }
 
 let cachedAxis256: bigint[] | null = null;
@@ -170,8 +176,9 @@ function exactSinScalar(z: bigint): bigint {
   if (z < 0n) ph = (-ph) & MASK64;
   const idx = Number(ph >> (64n - SINE_BITS));
   const frac = (ph >> (32n - SINE_BITS)) & MASK32;
-  const t = sineTable();
-  return t[idx] + (((t[idx + 1] - t[idx]) * frac) >> 32n);
+  const s0 = sineAt(idx);
+  const s1 = sineAt(idx + 1);
+  return s0 + (((s1 - s0) * frac) >> 32n);
 }
 
 function exactMatmulVec(h: bigint[], w: bigint[][]): bigint[] {
@@ -202,8 +209,7 @@ function exactLevelScalar(y: bigint): number {
   return Number(v);
 }
 
-export function applyStage(pinBlob: Uint8Array, srcLevels: Uint8Array): Uint8Array {
-  const w = unpackWeb1(pinBlob);
+export function applyStageUnpacked(w: UnpackedWeb1, srcLevels: Uint8Array): Uint8Array {
   const dIn = w.grid.length;
   if (!w.grid.every(g => g === LEVELS)) throw new WebRefusal("bad_stage", "stage grid must be 256 per channel");
   if (!srcLevels.length || srcLevels.length % dIn !== 0) {
@@ -228,4 +234,8 @@ export function applyStage(pinBlob: Uint8Array, srcLevels: Uint8Array): Uint8Arr
     for (let j = 0; j < b3s.length; j++) out[pos++] = exactLevelScalar(y[j] + b3s[j]);
   }
   return out;
+}
+
+export function applyStage(pinBlob: Uint8Array, srcLevels: Uint8Array): Uint8Array {
+  return applyStageUnpacked(unpackWeb1(pinBlob), srcLevels);
 }

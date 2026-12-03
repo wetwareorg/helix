@@ -90,12 +90,25 @@ function validateEdge(e: Edge, indexed: Map<string, Vertex>): void {
   if (e.tgt.some(t => BigInt(t.rank) <= max)) throw new GitRefusal("rank_violation");
 }
 
+function sameRefs(left: Ref[], right: Ref[]): boolean {
+  return left.length === right.length &&
+    left.every((ref, i) => ref.vid === right[i].vid && BigInt(ref.rank) === BigInt(right[i].rank));
+}
+
+function sameEdge(left: Edge, right: Edge): boolean {
+  return left.label === right.label && left.proof === right.proof &&
+    sameRefs(left.src, right.src) && sameRefs(left.tgt, right.tgt);
+}
+
 export function join(left: Graph, delta: Graph, digest: Digest = blake3): Graph {
   const indexed = vertices([...left.vertices, ...delta.vertices], digest);
   const edges = new Map<string, Edge>();
   for (const edge of [...left.edges, ...delta.edges]) {
     validateEdge(edge, indexed);
-    edges.set(eid(edge, digest), edge);
+    const key = eid(edge, digest);
+    const prior = edges.get(key);
+    if (prior && !sameEdge(prior, edge)) throw new GitRefusal("collision");
+    edges.set(key, edge);
   }
   return {
     vertices: [...indexed.keys()].sort().map(key => indexed.get(key)!),

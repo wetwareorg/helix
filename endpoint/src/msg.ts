@@ -13,7 +13,7 @@ export const MAX_KEYS = 32;
 const MAX_BODY = 256 * 1024;
 const KEY = /^[ev]:[0-9a-f]{64}$/;
 const BRANCH = /^[ev]:[01]{0,256}$/;
-const GRAPH_ID = /^git:[a-z0-9_-]{1,32}(?![\s\S])$/;
+const GRAPH_ID = /^git:[a-z0-9_-]{1,32}$/;
 
 export function isGraphId(id: unknown): id is string {
   return typeof id === "string" && GRAPH_ID.test(id);
@@ -67,7 +67,7 @@ const hash = (value: unknown): value is string => typeof value === "string" && v
 
 export function checkVertex(x: unknown, declared = false): x is Vertex {
   return fields(x, declared ? ["id", "rank", "payload", "vid"] : ["id", "rank", "payload"]) &&
-    typeof x.id === "string" && /^[A-Za-z0-9_.:/-]{1,128}(?![\s\S])$/.test(x.id) &&
+    typeof x.id === "string" && /^[A-Za-z0-9_.:/-]{1,128}$/.test(x.id) &&
     isU64(x.rank) && hash(x.payload) && (!declared || hash(x.vid));
 }
 
@@ -148,6 +148,12 @@ function index(graph: Graph, records: readonly Claim[] = []) {
   return { vertices, edges, claims, vt, et, keys };
 }
 
+export type GraphIndex = ReturnType<typeof index>;
+
+export function indexGraph(graph: Graph): GraphIndex {
+  return index(graph);
+}
+
 const indices = new WeakMap<Locus, ReturnType<typeof index>>();
 
 export function pageHead(id: string, head: string): Vertex {
@@ -160,6 +166,10 @@ export function indexHeads(heads: Readonly<Record<string, string>>) {
 
 export function answerIndex(want: Want, snapshot: ReturnType<typeof indexHeads>): Have | Same | Refuse | BranchReply {
   return answerIndexed(want, graphHead(snapshot.vt.root, snapshot.et.root), snapshot);
+}
+
+export function answerGraphIndexed(want: Want, head: string, indexed: GraphIndex): Have | Same | Refuse | BranchReply {
+  return answerIndexed(want, head, indexed);
 }
 
 export function answerGraph(want: Want, graph: Graph, head: string): Have | Same | Refuse | BranchReply {

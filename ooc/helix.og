@@ -5,7 +5,7 @@ updated: 2026-12-03
 domain: helix|wiki|central-dogma|campaign
 scope: all
 governs: docs/follow-agent-contract.md
-checksum: sha256:46c3d31b615bdea55bcb38ee287d948077535e85047b348f18005e927039d463
+checksum: sha256:467954af813efbaece1c52bfb1fe8ef8923fa0fc31e9a820a3135386414101a1
 ::end
 
 ::schema
@@ -184,7 +184,7 @@ Load campaigns/commit-artefact.md.
 
 ::node [id=speak type=stage confidence=1.00 scope=all updated=2026-12-03]
 ::dense
-msg/1|want|have|same|refuse|edit|offer|check-not-messenger
+msg/1|want|have|same|refuse|challenge|append|check-not-messenger
 ::end
 ::full
 Load docs/speak-protocol.md.

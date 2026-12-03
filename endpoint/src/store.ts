@@ -6,13 +6,15 @@ import { isStamp, verifyStamp } from "./lib/bit";
 import { hex, unhex } from "./lib/bytes";
 import { checkClaims, locusRoot, project, unionClaims, MAX_CLAIMS } from "./lib/claim-git";
 import { EMPTY, eid, GitRefusal, join, root, step, vid, type Edge, type Graph, type Vertex } from "./lib/git";
-import { joinCut, PortRefusal, portId, type PortEdge } from "./lib/port";
-import { applyStage, WebRefusal } from "./lib/web";
-import { INDEX, answerGraph, answerIndex, answerWant, indexHeads, isGraphId, type Want } from "./msg";
+import { jcs, type Json } from "./lib/jcs";
+import { joinCut, PortRefusal, portId, samePortEdge, verifyPin, type PortEdge } from "./lib/port";
+import { applyStageUnpacked, WebRefusal } from "./lib/web";
+import { INDEX, answerGraphIndexed, answerIndex, answerWant, indexGraph, indexHeads, isGraphId, type GraphIndex, type Want } from "./msg";
 
 export const INDEX_PAGES = 5000;
 const INDEX_CACHE_PAGES = 4;
 const LOCUS_CACHE_PAGES = 8;
+const GRAPH_CACHE_PAGES = 4;
 const CHALLENGE_LIFETIME = 60_000;
 const MAX_CHALLENGES = 1024;
 const STAMP_BITS = 12;
@@ -49,6 +51,8 @@ export class Store extends DurableObject<SealerEnv> {
   private initialized?: Promise<void>;
   private readonly active = new Map<string, Promise<unknown>>();
   private readonly loci = new Map<string, Promise<Locus | null>>();
+  private readonly graphCache = new Map<string, { head: string; indexed: GraphIndex }>();
+  private dahCache?: Promise<{ format: "git/1"; root: string; vertices: number; edges: number; max_rank: number }>;
 
   async init(): Promise<void> {
     if (!this.initialized) this.initialized = this.seed().catch(error => {
@@ -84,6 +88,13 @@ export class Store extends DurableObject<SealerEnv> {
     this.loci.set(id, pending);
   }
 
+  private cacheGraph(key: string, entry: { head: string; indexed: GraphIndex }) {
+    if (this.graphCache.size >= GRAPH_CACHE_PAGES && !this.graphCache.has(key)) {
+      this.graphCache.delete(this.graphCache.keys().next().value!);
+    }
+    this.graphCache.set(key, entry);
+  }
+
   private async readLocus(id: string): Promise<Locus | null> {
     await this.init();
     const row = await this.ctx.storage.get<Locus | StoredPage>("locus:" + id);
@@ -96,9 +107,14 @@ export class Store extends DurableObject<SealerEnv> {
     if (isGraphId(message.id)) {
       const key = "graph:" + message.id;
       return this.serial(key, async () => {
-        const { head, vertices, edges } = await this.graphRows(message.id, key);
-        return answerGraph(message, { vertices: [...vertices.values()], edges: [...edges.values()] },
-          head ?? root(EMPTY));
+        let cached = this.graphCache.get(key);
+        if (!cached) {
+          const { head, vertices, edges } = await this.graphRows(message.id, key);
+          const graph = { vertices: [...vertices.values()], edges: [...edges.values()] };
+          cached = { head: head ?? root(EMPTY), indexed: indexGraph(graph) };
+          this.cacheGraph(key, cached);
+        }
+        return answerGraphIndexed(message, cached.head, cached.indexed);
       });
     }
     return answerWant(message, await this.locus(message.id));
@@ -240,10 +256,14 @@ export class Store extends DurableObject<SealerEnv> {
     else await this.ctx.storage.delete(CHALLENGES);
   }
 
-  async enqueuePromotion(job: Promotion): Promise<"promotion_full" | null> {
+  async enqueuePromotion(job: Promotion): Promise<"promotion_full" | "collision" | null> {
     return this.ctx.storage.transaction(async txn => {
       const schedule = await txn.get<PromotionSchedule>(PROMOTIONS) ?? {};
-      if (Object.hasOwn(schedule, job.delta)) return null;
+      if (Object.hasOwn(schedule, job.delta)) {
+        const existing = await txn.get<Promotion>("promotion:" + job.delta);
+        if (existing && jcs(existing as unknown as Json) !== jcs(job as unknown as Json)) return "collision";
+        return null;
+      }
       if (Object.keys(schedule).length >= MAX_PROMOTIONS) return "promotion_full";
       const now = Date.now();
       schedule[job.delta] = { due: now, attempts: 0 };
@@ -296,7 +316,10 @@ export class Store extends DurableObject<SealerEnv> {
         method: "POST", body: JSON.stringify(job),
       });
       if (!checked.ok) return checked.status !== 422;
-      if (Date.now() < expires) await store(this.env).dahJoin(job.id, job.claims, job.delta);
+      if (Date.now() < expires) {
+        const joined = await store(this.env).dahJoin(job.id, job.claims, job.delta);
+        if ("code" in joined && joined.code === "unavailable") return true;
+      }
       return false;
     } catch {
       return true;
@@ -308,21 +331,43 @@ export class Store extends DurableObject<SealerEnv> {
       const key = portId(edge);
       const storage = this.ctx.storage;
       const current = await storage.list<PortEdge>({ prefix: "port:" });
-      const edges = new Map([...current].map(([stored, value]) => [stored.slice("port:".length), value]));
+      const edges = new Map<string, PortEdge>();
+      for (const [stored, value] of current) edges.set(stored.slice("port:".length), value);
+      const prior = edges.get(key);
+      if (prior && !samePortEdge(prior, edge)) return { code: "collision" };
       edges.set(key, edge);
+
+      const expectedCombine = this.env.PORT_COMBINE?.[edge.iface];
+      const list = [...edges.values()];
+      const combine = expectedCombine ?? list[0].combine;
+      if (list.some(e => e.combine !== combine)) return { code: "combine_conflict" };
+      if (list.some(e => e.iface !== edge.iface)) return { code: "root_mismatch" };
+
+      // Only locally provisioned PORT_PINS are admitted; PORT_CANDIDATES are discovery-only.
       const pinHex = this.env.PORT_PINS?.[edge.iface];
       const pins = new Map<string, Uint8Array>();
-      let pinBytes: Uint8Array | undefined;
       if (typeof pinHex === "string" && /^(?:[0-9a-f]{2})*$/.test(pinHex)) {
-        pinBytes = unhex(pinHex);
-        pins.set(edge.iface, pinBytes);
+        pins.set(edge.iface, unhex(pinHex));
       }
+      let unpacked;
+      try {
+        ({ unpacked } = verifyPin(edge.iface, pins));
+      } catch (e) {
+        if (e instanceof PortRefusal) return { code: e.code };
+        throw e;
+      }
+
+      const coneList = this.env.PORT_TRUST_CONE?.[edge.iface];
+      const trustCone = Array.isArray(coneList) ? new Set(coneList) : undefined;
+      if (combine === 3 && !trustCone) return { code: "unpinned" };
+      if (trustCone && list.some(e => !trustCone.has(e.src))) return { code: "unpinned" };
+
       const levels = new Map<string, Uint8Array>();
-      for (const id of edges.keys()) {
-        const srcHex = this.env.PORT_SRC_LEVELS?.[id];
-        if (pinBytes && typeof srcHex === "string" && /^(?:[0-9a-f]{2})*$/.test(srcHex)) {
+      for (const [id, item] of edges) {
+        const srcHex = this.env.PORT_SRC_LEVELS?.[id] ?? this.env.PORT_SRC_LEVELS?.[item.src];
+        if (typeof srcHex === "string" && /^(?:[0-9a-f]{2})*$/.test(srcHex)) {
           try {
-            levels.set(id, applyStage(pinBytes, unhex(srcHex)));
+            levels.set(id, applyStageUnpacked(unpacked, unhex(srcHex)));
             continue;
           } catch (e) {
             if (e instanceof WebRefusal) return { code: e.code === "bad_stage" ? "mismatch" : "bad_weight" };
@@ -332,11 +377,8 @@ export class Store extends DurableObject<SealerEnv> {
         const raw = this.env.PORT_LEVELS?.[id];
         if (typeof raw === "string" && /^(?:[0-9a-f]{2})*$/.test(raw)) levels.set(id, unhex(raw));
       }
-      const expectedCombine = this.env.PORT_COMBINE?.[edge.iface];
-      const coneList = this.env.PORT_TRUST_CONE?.[edge.iface];
-      const trustCone = Array.isArray(coneList) ? new Set(coneList) : undefined;
       try {
-        const { head } = joinCut([...edges.values()], levels, pins, { expectedCombine, trustCone });
+        const { head } = joinCut(list, levels, pins, { expectedCombine, trustCone, requireTrustConeForMax: true });
         if (!current.has("port:" + key)) await storage.put("port:" + key, edge);
         return { root: head, edge: key };
       } catch (e) {
@@ -377,6 +419,7 @@ export class Store extends DurableObject<SealerEnv> {
           this.cacheLocus(id, Promise.resolve(page));
           this.indexCache.clear();
           this.syncIndex = undefined;
+          this.dahCache = undefined;
         }
         return { root: joined.nextRoot, previous: joined.previousRoot, delta: joined.deltaRoot, step: joined.bytes, count: next.length };
       } catch (e) {
@@ -394,16 +437,16 @@ export class Store extends DurableObject<SealerEnv> {
       try {
         const current = { vertices: [...vertices.values()], edges: [...edges.values()] };
         const { graph, previousRoot, deltaRoot, nextRoot, bytes } = step(current, delta);
-        if (head !== nextRoot) {
-          const writes = new Map<string, Vertex | Edge | string>();
-          for (const vertex of delta.vertices) {
-            const row = key + ":v:" + vid(vertex);
-            if (!vertices.has(row)) writes.set(row, vertex);
-          }
-          for (const edge of delta.edges) {
-            const row = key + ":e:" + eid(edge);
-            if (!edges.has(row)) writes.set(row, edge);
-          }
+        const writes = new Map<string, Vertex | Edge | string>();
+        for (const vertex of delta.vertices) {
+          const row = key + ":v:" + vid(vertex);
+          if (!vertices.has(row)) writes.set(row, vertex);
+        }
+        for (const edge of delta.edges) {
+          const row = key + ":e:" + eid(edge);
+          if (!edges.has(row)) writes.set(row, edge);
+        }
+        if (writes.size || head !== nextRoot) {
           writes.set("graph-index:" + id, nextRoot);
           const entries = [...writes];
           await this.ctx.storage.transaction(async txn => {
@@ -411,6 +454,7 @@ export class Store extends DurableObject<SealerEnv> {
               await txn.put(Object.fromEntries(entries.slice(i, i + 128)));
           });
           this.syncIndex = undefined;
+          this.graphCache.delete(key);
         }
         return { root: nextRoot, previous: previousRoot, delta: deltaRoot, step: bytes, count: graph.vertices.length };
       } catch (e) {
@@ -431,10 +475,16 @@ export class Store extends DurableObject<SealerEnv> {
   }
 
   async dahSummary() {
-    const genome = await this.genome();
-    const graph = project(Object.values(genome.loci).flatMap(locus => locus.claims));
-    return { format: "git/1", root: root(graph), vertices: graph.vertices.length, edges: graph.edges.length,
-      max_rank: graph.vertices.length ? 1 : 0 };
+    const pending = this.dahCache ??= (async () => {
+      const genome = await this.genome();
+      const graph = project(Object.values(genome.loci).flatMap(locus => locus.claims));
+      return { format: "git/1" as const, root: root(graph), vertices: graph.vertices.length, edges: graph.edges.length,
+        max_rank: graph.vertices.length ? 1 : 0 };
+    })();
+    try { return await pending; } catch (e) {
+      if (this.dahCache === pending) this.dahCache = undefined;
+      throw e;
+    }
   }
 }
 

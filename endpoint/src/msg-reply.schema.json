@@ -449,7 +449,14 @@
                 "type": "string"
               },
               "read": {
-                "type": "string"
+                "enum": [
+                  "unread",
+                  "metadata-only",
+                  "abstract-read",
+                  "fulltext-claim-checked",
+                  "second-read",
+                  "human-oracle"
+                ]
               },
               "sig": {
                 "type": "string"
@@ -462,6 +469,7 @@
             ],
             "additionalProperties": false
           },
+          "minItems": 1,
           "maxItems": 4
         }
       },

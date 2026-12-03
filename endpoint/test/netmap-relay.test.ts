@@ -183,7 +183,76 @@ describe("WET-133 Tailscale-distilled RNP upgrades (netmap/1, blind relay, netch
     // Valid canonical web1 succeeds once locally admitted.
     registry.admitLocalPin(portVectors.iface, validWeb1);
     expect(registry.resolveActivePin(portVectors.iface)).toEqual(validWeb1);
+    expect(() => registry.advertiseCandidate("not-a-hash", validWeb1)).toThrowError(new NetMapRefusal("bad_netmap"));
+    expect(() => registry.advertiseCandidate(portVectors.iface, new Uint8Array(64 * 1024 + 1))).toThrowError(new NetMapRefusal("too_large"));
     expect(wireGraph(EMPTY).vertices).toEqual([]);
     expect(MSG).toBe("msg/1");
+  });
+
+  it("rejects non-HTTPS netmap URLs, duplicate relays, and nested banned fields", () => {
+    expect(() => validateNetMap({
+      ...sampleNetMap,
+      mirrors: [{ id: "m1", url: "http://insecure.example/msg", tier: "direct" }],
+      via_groups: { g: ["m1"] },
+    })).toThrowError(new NetMapRefusal("bad_netmap"));
+    expect(() => validateNetMap({
+      ...sampleNetMap,
+      relays: [sampleNetMap.relays[0], sampleNetMap.relays[0]],
+    })).toThrowError(new NetMapRefusal("bad_netmap"));
+    expect(() => validateNetMap({
+      ...sampleNetMap,
+      mirrors: [{ ...sampleNetMap.mirrors[0], pq_proof: "00".repeat(32) }],
+    })).toThrowError(new NetMapRefusal("forbidden_field"));
+  });
+
+  it("rejects spoofed unverified have replies in netcheck and handles stalled peers via timeout", async () => {
+    const honest = makeNode("honest");
+    const graphId = "git:reactor-3";
+    const g0 = { vertices: [{ id: "exp:v0", rank: 0, payload: "11".repeat(32) }], edges: [] };
+    const root0 = root(g0);
+    await honest.db.graphJoin(graphId, g0);
+
+    const spoofer: TieredMirror = {
+      id: "spoofer", tier: "peer", url: "https://spoofer.example/msg",
+      fetch: async () => Response.json({ helix: MSG, type: "have", id: graphId, root: "ff".repeat(32) }),
+    };
+    const stalled: TieredMirror = {
+      id: "stalled", tier: "blind", url: "https://stalled.example/msg",
+      fetch: (req) => new Promise((_, reject) => {
+        req.signal.addEventListener("abort", () => reject(new Error("aborted")));
+      }),
+    };
+    const report = await netcheck(graphId, root0, [
+      { id: "honest", tier: "direct", url: honest.url, fetch: honest.fetch },
+      spoofer,
+      stalled,
+    ], { timeoutMs: 30 });
+    expect(report.suppressionSuspected).toBe(false);
+    expect(report.divergentRoots).toEqual([]);
+    expect(report.peers.find(p => p.id === "spoofer")?.ok).toBe(false);
+    expect(report.peers.find(p => p.id === "stalled")?.ok).toBe(false);
+  });
+
+  it("requires canonical graph agreement across distinct origins when minIndependentPaths >= 2", async () => {
+    const peerA = makeNode("relay-a");
+    const peerB = makeNode("relay-b");
+    const graphId = "git:reactor-4";
+    const g = { vertices: [{ id: "exp:v1", rank: 0, payload: "aa".repeat(32) }], edges: [] };
+    const head = root(g);
+    await peerA.db.graphJoin(graphId, g);
+    await peerB.db.graphJoin(graphId, g);
+
+    const rA: TieredMirror = { id: "relay-a", tier: "peer", url: peerA.url, fetch: peerA.fetch };
+    const rB: TieredMirror = { id: "relay-b", tier: "blind", url: peerB.url, fetch: peerB.fetch };
+    const sameOriginDup: TieredMirror = { id: "relay-a-2", tier: "peer", url: peerA.url + "?dup=1", fetch: peerA.fetch };
+
+    // Same-origin duplicate cannot satisfy minIndependentPaths = 2 on its own.
+    await expect(fetchGraphWithFallback(graphId, head, [rA, sameOriginDup], { minIndependentPaths: 2 }))
+      .rejects.toThrow("unavailable");
+
+    // Two distinct origins agreeing on canonical bytes succeed.
+    const agreed = await fetchGraphWithFallback(graphId, head, [rA, sameOriginDup, rB], { minIndependentPaths: 2 });
+    expect(agreed.agreedVia).toEqual(["relay-a", "relay-b"]);
+    expect(root(agreed.graph)).toBe(head);
   });
 });

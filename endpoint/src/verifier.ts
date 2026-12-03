@@ -17,7 +17,7 @@ export default {
       value.claims.length > MAX_CLAIMS) return Response.json({ code: "bad_envelope" }, { status: 400 });
     const prior = (await store(env).locus(value.id))?.claims ?? [];
     const code = await checkClaims(value.id, value.claims, prior) ??
-      await checkPins(value.claims as Claim[], env.AUTHORITY_MIRRORS);
+      await checkPins(value.claims as Claim[], env.AUTHORITY_MIRRORS, prior.length === 0);
     return code ? Response.json({ code }, { status: code === "unavailable" ? 503 : 422 }) :
       new Response(null, { status: 204 });
   },

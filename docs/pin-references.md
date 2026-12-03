@@ -71,9 +71,9 @@ No authority row is configured yet for `dna:` template claims. A `dna:` id names
 
 Papers have no JSON field that states a finding, so `binds` cannot be computed for paper rows.
 
-- For `cites`, the pinned paper must equal the object, and a reader attests that the subject is discussed in the paper.
-- For `supports`, `refutes`, `binds` and `part-of`, the pinned PMID or preprint id names the paper, and a reader attests that the paper says it.
-- In both cases the attestation is the bind (table below). A paper claim with no valid attestation is `evidence_mismatch`.
+- For `cites`, the pinned paper must equal the object (`object.id == paper`), the paper record must resolve at Europe PMC with matching digest, and it must clear the three-source retraction gate.
+- For `supports`, `refutes`, `binds` and `part-of`, the pinned PMID or preprint id must resolve at Europe PMC with matching digest, respect the open-access read ceiling, and clear the three-source retraction gate across both independent authority paths.
+- Optional reader/oracle attestations may be attached for attribution, but are never required for admission and never raise the source ceiling.
 
 ## Source ceilings
 
@@ -100,7 +100,7 @@ back to an unverified read.
 
 ## Optional attribution
 
-Reader and oracle attestations are optional metadata. They do not authorize an edit or raise the source ceiling. A paper identity pin can verify a citation, but does not on its own prove a semantic evidence claim.
+Reader and oracle attestations are optional metadata. They do not authorize an edit or raise the source ceiling. A paper identity pin verifies that the cited record exists, is non-retracted, and satisfies the read ceiling, without relying on wire signature keys.
 
 ## Retraction gate
 
@@ -112,7 +112,7 @@ gate(paper) =                                               # pmid:<n> or ppr:PP
     GET https://api.openalex.org/works/pmid:<pmid>           .is_retracted == true   # pmid
     GET https://api.openalex.org/works/doi:<urlencode(e.doi)> .is_retracted == true  # ppr
     GET https://api.crossref.org/works/<urlencode(e.doi)>    any .message.updated-by[].type == "retraction"
-  e.doi must match ^10\.[0-9]{4,9}/[-._;()/:A-Za-z0-9]+$, or Crossref counts as unavailable
+  e.doi must match ^10\.[0-9]{4,9}/[^\s\uD800-\uDFFF]+$ (URL-encoded on fetch, supporting SICI DOIs), or Crossref counts as unavailable
   a 404 from OpenAlex or Crossref means that source has no record and raises no flag
   any flag                     -> retracted
   any source unavailable       -> unavailable   # not a pass
