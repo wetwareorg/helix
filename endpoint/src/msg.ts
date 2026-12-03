@@ -1,6 +1,6 @@
 import { type Stamp } from "./lib/bit";
 import { claimVertex, MAX_CLAIMS, project } from "./lib/claim-git";
-import { eid, graphHead, HASH, trie, vid, type Edge, type Graph, type Proof, type Vertex } from "./lib/git";
+import { eid, graphHead, HASH, isU64, trie, vid, type Edge, type Graph, type Proof, type Vertex } from "./lib/git";
 import { claimShapeError, isId, type Claim, type Code, type Locus } from "./lib/model";
 import { isPortEdge, type PortEdge } from "./lib/port";
 import type { JoinResult, PortResult, Store } from "./store";
@@ -13,12 +13,19 @@ export const MAX_KEYS = 32;
 const MAX_BODY = 256 * 1024;
 const KEY = /^[ev]:[0-9a-f]{64}$/;
 const BRANCH = /^[ev]:[01]{0,256}$/;
+const GRAPH_ID = /^git:[a-z0-9_-]{1,32}(?![\s\S])$/;
+
+export function isGraphId(id: unknown): id is string {
+  return typeof id === "string" && GRAPH_ID.test(id);
+}
 
 export type Want = {
   helix: typeof MSG; type: "want"; id: string;
   root?: string; at?: string; after?: string; limit?: number; branch?: string;
 };
 export type Append = { helix: typeof MSG; type: "append"; id: string; claims: Claim[]; stamp: unknown; delta?: string };
+export type WireGraph = { vertices: (Vertex & { vid: string })[]; edges: (Edge & { eid: string })[] };
+export type GraphAppend = { helix: typeof MSG; type: "append"; id: string; delta: WireGraph; stamp: unknown };
 export type PortAppend = { helix: typeof MSG; type: "append"; id: string; edge: PortEdge; stamp: unknown };
 type Challenge = { helix: typeof MSG; type: "challenge"; id: string };
 export type Entry =
@@ -43,6 +50,7 @@ export type Deps = {
   want: Store["want"];
   issue: Store["issue"];
   append(message: Append): Promise<Reply>;
+  graph(message: GraphAppend): Promise<Reply>;
   port(message: PortAppend): Promise<Reply>;
 };
 
@@ -55,13 +63,41 @@ export function fields(input: unknown, allowed: string[], required = allowed): i
     Object.keys(input).every(k => allowed.includes(k)) && required.every(k => Object.hasOwn(input, k));
 }
 
-export function parseMsg(x: unknown): Want | Append | PortAppend | Challenge | Refuse {
+const hash = (value: unknown): value is string => typeof value === "string" && value.length === 64 && HASH.test(value);
+
+export function checkVertex(x: unknown, declared = false): x is Vertex {
+  return fields(x, declared ? ["id", "rank", "payload", "vid"] : ["id", "rank", "payload"]) &&
+    typeof x.id === "string" && /^[A-Za-z0-9_.:/-]{1,128}(?![\s\S])$/.test(x.id) &&
+    isU64(x.rank) && hash(x.payload) && (!declared || hash(x.vid));
+}
+
+export function checkEdge(x: unknown, declared = false): x is Edge {
+  const refs = (values: unknown) => Array.isArray(values) && values.every(ref =>
+    fields(ref, ["vid", "rank"]) && hash(ref.vid) && isU64(ref.rank));
+  return fields(x, declared ? ["label", "src", "tgt", "proof", "eid"] : ["label", "src", "tgt", "proof"]) &&
+    typeof x.label === "string" && hash(x.proof) && refs(x.src) && refs(x.tgt) && (!declared || hash(x.eid));
+}
+
+function checkGraph(x: unknown): x is WireGraph {
+  return fields(x, ["vertices", "edges"]) &&
+    Array.isArray(x.vertices) && x.vertices.every(v => checkVertex(v, true)) &&
+    Array.isArray(x.edges) && x.edges.every(e => checkEdge(e, true));
+}
+
+export function wireGraph(graph: Graph): WireGraph {
+  return {
+    vertices: graph.vertices.map(v => ({ ...v, vid: vid(v) })).sort((a, b) => a.vid < b.vid ? -1 : Number(a.vid > b.vid)),
+    edges: graph.edges.map(e => ({ ...e, eid: eid(e) })).sort((a, b) => a.eid < b.eid ? -1 : Number(a.eid > b.eid)),
+  };
+}
+
+export function parseMsg(x: unknown): Want | Append | GraphAppend | PortAppend | Challenge | Refuse {
   const common = ["helix", "type", "id"];
   if (!x || typeof x !== "object") return refuse(null, "bad_version");
   const m = x as Record<string, unknown>;
   const id = typeof m.id === "string" ? m.id : null;
   if (m.helix !== MSG) return refuse(id, "bad_version");
-  if (!isId(id) && (id !== INDEX || m.type !== "want")) return refuse(id, "bad_id");
+  if (!isId(id) && !isGraphId(id) && (id !== INDEX || m.type !== "want")) return refuse(id, "bad_id");
   if (m.type === "want") {
     if (!fields(m, [...common, "root", "at", "after", "limit", "branch"], common)) return refuse(id, "bad_envelope");
     for (const k of ["root", "at"]) {
@@ -83,7 +119,12 @@ export function parseMsg(x: unknown): Want | Append | PortAppend | Challenge | R
     if (m.edge && typeof m.edge === "object" && Object.hasOwn(m.edge, "weights")) return refuse(id, "root_mismatch");
     return isPortEdge(m.edge) ? m as PortAppend : refuse(id, "bad_envelope");
   }
+  if (m.type === "append" && !Object.hasOwn(m, "claims") && Object.hasOwn(m, "delta")) {
+    if (!isGraphId(id)) return refuse(id, "bad_id");
+    return fields(m, [...common, "delta", "stamp"]) && checkGraph(m.delta) ? m as GraphAppend : refuse(id, "bad_envelope");
+  }
   if (m.type === "append" && fields(m, [...common, "claims", "stamp", "delta"], [...common, "claims", "stamp"])) {
+    if (!isId(id)) return refuse(id, "bad_id");
     if (Object.hasOwn(m, "delta") && (typeof m.delta !== "string" || !HASH.test(m.delta))) return refuse(id, "root_mismatch");
     if (!Array.isArray(m.claims)) return refuse(id, "bad_claim");
     if (!m.claims.length) return refuse(id, "empty");
@@ -119,6 +160,10 @@ export function indexHeads(heads: Readonly<Record<string, string>>) {
 
 export function answerIndex(want: Want, snapshot: ReturnType<typeof indexHeads>): Have | Same | Refuse | BranchReply {
   return answerIndexed(want, graphHead(snapshot.vt.root, snapshot.et.root), snapshot);
+}
+
+export function answerGraph(want: Want, graph: Graph, head: string): Have | Same | Refuse | BranchReply {
+  return answerIndexed(want, head, index(graph));
 }
 
 export function answerWant(want: Want, locus: Locus | null): Have | Same | Refuse | BranchReply {
@@ -162,7 +207,8 @@ export async function answer(x: unknown, deps: Deps): Promise<Reply> {
   switch (message.type) {
     case "refuse": return message;
     case "want": return deps.want(message);
-    case "append": return "edge" in message ? deps.port(message) : deps.append(message);
+    case "append": return "edge" in message ? deps.port(message) :
+      "claims" in message ? deps.append(message) : deps.graph(message);
     case "challenge": {
       const result = await deps.issue(message.id);
       return "code" in result ? refuse(message.id, result.code) : { ...message, ...result };
@@ -186,22 +232,33 @@ export async function readMessage(request: Request): Promise<unknown> {
       }
       text += decoder.decode(value, { stream: true });
     }
-    return JSON.parse(text + decoder.decode(), (key, parsed, context?: { source: string }) => {
-      if (key === "counter" && typeof parsed === "number" && context?.source &&
-        !Number.isSafeInteger(parsed) && /^[0-9]+$/.test(context.source)) return BigInt(context.source);
-      return parsed;
-    });
+    return parseMsgJson(text + decoder.decode());
   } finally {
     reader.releaseLock();
   }
 }
 
-export function stamped(append: Append | PortAppend, stamp: Stamp): string {
-  const counter = typeof stamp.counter === "bigint" ? stamp.counter : null;
-  if (counter === null) return JSON.stringify({ ...append, stamp });
-  const { counter: _, ...rest } = stamp;
-  const envelope = JSON.stringify({ ...append, stamp: rest });
-  return envelope.slice(0, -2) + ',"counter":' + counter + "}}";
+export function parseMsgJson(text: string): unknown {
+  return JSON.parse(text, (key, parsed, context?: { source: string }) => {
+    if ((key === "counter" || key === "rank") && typeof parsed === "number" && context?.source &&
+      !Number.isSafeInteger(parsed) && /^[0-9]+$/.test(context.source)) return BigInt(context.source);
+    return parsed;
+  });
+}
+
+export function encodeMsgJson(value: unknown): string {
+  const json = JSON as typeof JSON & { rawJSON(value: string): unknown };
+  return JSON.stringify(value, (_, field) => typeof field === "bigint" ? json.rawJSON(field.toString()) : field);
+}
+
+export function msgResponse(value: Reply | Reply[], init?: ResponseInit): Response {
+  const headers = new Headers(init?.headers);
+  headers.set("content-type", "application/json");
+  return new Response(encodeMsgJson(value), { ...init, headers });
+}
+
+export function stamped(append: Append | GraphAppend | PortAppend, stamp: Stamp): string {
+  return encodeMsgJson({ ...append, stamp });
 }
 
 export async function speak(request: Request, deps: Deps): Promise<Response> {
@@ -210,10 +267,10 @@ export async function speak(request: Request, deps: Deps): Promise<Response> {
     return Response.json(refuse(null, e instanceof RangeError ? "too_large" : "bad_envelope"),
       { status: e instanceof RangeError ? 413 : 400 });
   }
-  if (!Array.isArray(input)) return Response.json(await answer(input, deps));
+  if (!Array.isArray(input)) return msgResponse(await answer(input, deps));
   if (!input.length || input.length > MAX_BATCH || input.filter(m => m?.type === "append").length > MAX_APPENDS)
     return Response.json(refuse(null, input.length ? "too_large" : "empty"), { status: 400 });
   const replies: Reply[] = [];
   for (const message of input) replies.push(await answer(message, deps));
-  return Response.json(replies);
+  return msgResponse(replies);
 }

@@ -1,0 +1,49 @@
+name: Stack E2E
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stack:
+    runs-on: ubuntu-latest
+    env:
+      CATALOG_AUDIT_SHA: ${{ vars.CATALOG_AUDIT_SHA }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: endpoint/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: e2e/stack/run.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: critic
+      - name: Install Lean 4.35 for transcript audit
+        if: env.CATALOG_AUDIT_SHA != ''
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --location https://elan.lean-lang.org/elan-init.sh |
+            sh -s -- -y --default-toolchain leanprover/lean4:v4.35.0
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Run the local stack
+        env:
+          STACK_WORK_DIR: ${{ runner.temp }}/helix-stack
+        run: e2e/stack/run.sh
+      - name: Typecheck the endpoint
+        run: npm --prefix endpoint run typecheck
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: git1-transcript
+          path: ${{ runner.temp }}/helix-stack/git1-transcript.json
+          if-no-files-found: ignore

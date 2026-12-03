@@ -5,9 +5,9 @@ import { isId, type Claim, type Code, type Genome, type Locus } from "./lib/mode
 import { isStamp, verifyStamp } from "./lib/bit";
 import { hex, unhex } from "./lib/bytes";
 import { checkClaims, locusRoot, project, unionClaims, MAX_CLAIMS } from "./lib/claim-git";
-import { eid, GitRefusal, join, root, step, vid } from "./lib/git";
+import { EMPTY, eid, GitRefusal, join, root, step, vid, type Edge, type Graph, type Vertex } from "./lib/git";
 import { joinCut, PortRefusal, portId, type PortEdge } from "./lib/port";
-import { INDEX, answerIndex, answerWant, indexHeads, type Want } from "./msg";
+import { INDEX, answerGraph, answerIndex, answerWant, indexHeads, isGraphId, type Want } from "./msg";
 
 export const INDEX_PAGES = 5000;
 const INDEX_CACHE_PAGES = 4;
@@ -84,14 +84,27 @@ export class Store extends DurableObject<SealerEnv> {
 
   async want(message: Want) {
     if (message.id === INDEX) return answerIndex(message, await this.indexSnapshot());
+    if (isGraphId(message.id)) {
+      const key = "graph:" + message.id;
+      return this.serial(key, async () => {
+        const { head, vertices, edges } = await this.graphRows(message.id, key);
+        return answerGraph(message, { vertices: [...vertices.values()], edges: [...edges.values()] },
+          head ?? root(EMPTY));
+      });
+    }
     return answerWant(message, await this.locus(message.id));
   }
 
   private syncIndex?: Promise<ReturnType<typeof indexHeads>>;
 
   private async indexSnapshot(): Promise<ReturnType<typeof indexHeads>> {
-    const pending = this.syncIndex ??= this.genome().then(({ loci }) =>
-      indexHeads(Object.fromEntries(Object.entries(loci).map(([id, locus]) => [id, locus.root]))));
+    const pending = this.syncIndex ??= (async () => {
+      const { loci } = await this.genome();
+      const heads = Object.fromEntries(Object.entries(loci).map(([id, locus]) => [id, locus.root]));
+      for (const [key, root] of await this.ctx.storage.list<string>({ prefix: "graph-index:" }))
+        heads[key.slice("graph-index:".length)] = root;
+      return indexHeads(heads);
+    })();
     try { return await pending; } catch (e) {
       if (this.syncIndex === pending) this.syncIndex = undefined;
       throw e;
@@ -163,7 +176,7 @@ export class Store extends DurableObject<SealerEnv> {
   }
 
   async issue(id: string): Promise<Challenge | { code: Code }> {
-    if (!isId(id)) return { code: "bad_id" };
+    if (!isId(id) && !isGraphId(id)) return { code: "bad_id" };
     return this.serial("edge", async () => {
       const now = Date.now();
       const outstanding = await this.challenges(now);
@@ -345,6 +358,50 @@ export class Store extends DurableObject<SealerEnv> {
         throw e;
       }
     });
+  }
+
+  async graphJoin(id: string, delta: Graph): Promise<JoinResult> {
+    if (!isGraphId(id)) return { code: "bad_id" };
+    const key = "graph:" + id;
+    return this.serial(key, async () => {
+      const { head, vertices, edges } = await this.graphRows(id, key);
+      try {
+        const current = { vertices: [...vertices.values()], edges: [...edges.values()] };
+        const { graph, previousRoot, deltaRoot, nextRoot, bytes } = step(current, delta);
+        if (head !== nextRoot) {
+          const writes = new Map<string, Vertex | Edge | string>();
+          for (const vertex of delta.vertices) {
+            const row = key + ":v:" + vid(vertex);
+            if (!vertices.has(row)) writes.set(row, vertex);
+          }
+          for (const edge of delta.edges) {
+            const row = key + ":e:" + eid(edge);
+            if (!edges.has(row)) writes.set(row, edge);
+          }
+          writes.set("graph-index:" + id, nextRoot);
+          const entries = [...writes];
+          await this.ctx.storage.transaction(async txn => {
+            for (let i = 0; i < entries.length; i += 128)
+              await txn.put(Object.fromEntries(entries.slice(i, i + 128)));
+          });
+          this.syncIndex = undefined;
+        }
+        return { root: nextRoot, previous: previousRoot, delta: deltaRoot, step: bytes, count: graph.vertices.length };
+      } catch (e) {
+        if (e instanceof GitRefusal) return { code: e.code };
+        throw e;
+      }
+    });
+  }
+
+  private async graphRows(id: string, key: string) {
+    const storage = this.ctx.storage;
+    const [head, vertices, edges] = await Promise.all([
+      storage.get<string>("graph-index:" + id),
+      storage.list<Vertex>({ prefix: key + ":v:" }),
+      storage.list<Edge>({ prefix: key + ":e:" }),
+    ]);
+    return { head, vertices, edges };
   }
 
   async dahSummary() {

@@ -19,6 +19,7 @@ No field carries sender-supplied shallow-net weights or levels.
 | `challenge` | none | `challenge { scope, challenge, expires, bits }` |
 | `append` | `claims`, `stamp`, optional `delta` | `joined`, `pending`, or `refuse` |
 | `append` | a flat `edge` instead of `claims`, and `stamp` | `port` or `refuse` |
+| `append` | a git/1 graph `delta` instead of `claims`, and `stamp` | `joined` or `refuse` |
 
 ## Page heads and validation
 
@@ -72,6 +73,18 @@ retries unavailable authority paths with one-, two-, and four-minute backoff,
 then drops the job. The 15-minute TTL starts at the first verification attempt,
 not while the job waits in the queue. A definite refusal does
 not promote the template.
+
+## Raw graph appends
+
+Send `append` with `delta: { vertices, edges }` and a page-scoped stamp over
+the git/1 delta root. Vertices carry `id`, `payload`, `rank`, and `vid`;
+edges carry `eid`, `label`, `proof`, `src`, and `tgt`. The receiver checks
+the declared IDs and applies D1–D6 against its current graph. A raw graph
+starts empty and uses a `git:` ID with 1–32 lowercase letters, digits,
+underscores, or hyphens after the colon. This keeps raw graphs separate
+from claim loci. Its head
+participates in the aggregate index and can be fetched by `want`/`have`.
+Raw vertices are not interpreted or rendered as claims.
 
 ## Flat ports
 
