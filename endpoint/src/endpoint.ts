@@ -90,7 +90,8 @@ async function append(message: Append, env: Env): Promise<Reply> {
       templates = claims.filter(claim => claim.strand === "template");
       delta = root(project(templates));
     }
-    await promotionStore(env, delta).enqueuePromotion({ id, claims: templates, delta });
+    const queued = await promotionStore(env).enqueuePromotion({ id, claims: templates, delta });
+    if (queued) return refuse(id, queued);
     return { helix: MSG, type: "pending", id, delta: commitment };
   }
   const result = await seal(body);

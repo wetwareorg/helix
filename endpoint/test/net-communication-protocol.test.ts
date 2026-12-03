@@ -63,6 +63,8 @@ class FakeStorage {
   }
   async getAlarm() { return this.alarm; }
   async setAlarm(t: number) { this.alarm = t; }
+  async deleteAlarm() { this.alarm = null; }
+  async transaction<T>(fn: (store: FakeStorage) => Promise<T>) { return fn(this); }
 }
 
 const id = "hgnc:3236";
@@ -87,8 +89,8 @@ function mirror(name: string, port?: { PORT_PINS: Record<string, string>; PORT_L
   const env = { ...storeEnv,
     SEALER: { fetch: (url: string, init: RequestInit) => sealer.fetch(new Request(url, init), storeEnv as never) },
   };
-  const promotion = (claims: Claim[]) => {
-    const row = shards.get("promotion:" + root(project(claims)));
+  const promotion = () => {
+    const row = shards.get("promotions");
     if (!row || row.storage.alarm === null) throw new Error("promotion alarm not persisted");
     return { db: new Store({ storage: row.storage } as never, sealerEnv as never), storage: row.storage };
   };
@@ -302,6 +304,7 @@ describe("git/1 and bit/1 endpoint integration", () => {
         Response.json({ response: { docs: [{ name: lit }] } });
     });
     vi.stubGlobal("fetch", source);
+    const time = vi.spyOn(Date, "now").mockReturnValue(120_000);
     try {
       const claim: Claim = { subject: id, predicate: "label", object: { lit }, strand: "template", read: "metadata-only",
         pin: { source: "hgnc", url, release: "test", field: "/response/docs/0/name", digest: await pinDigest(lit) } };
@@ -309,17 +312,19 @@ describe("git/1 and bit/1 endpoint integration", () => {
       expect(await expected).toMatchObject({ type: "pending" });
       expect((await a.locus()).claims).not.toContainEqual(claim);
       expect(await a.append([scratch("2777")])).toMatchObject({ type: "joined" });
-      const first = a.promotion([claim]);
+      const first = a.promotion();
       const initialAlarm = first.storage.alarm!;
       await first.db.alarm();
       expect(source.mock.calls.map(([request]) => new URL(request).hostname)).toEqual(["pins-one.example", "pins-two.example"]);
       expect(first.storage.alarm).toBeGreaterThan(initialAlarm);
       expect((await a.locus()).claims).not.toContainEqual(claim);
       transient = false;
-      await a.promotion([claim]).db.alarm();
+      time.mockReturnValue(first.storage.alarm!);
+      await a.promotion().db.alarm();
       expect((await a.locus()).claims).toEqual(expect.arrayContaining([claim, scratch("2777")]));
       expect(first.storage.m.size).toBe(0);
     } finally {
+      time.mockRestore();
       vi.unstubAllGlobals();
     }
   });
@@ -338,11 +343,47 @@ describe("git/1 and bit/1 endpoint integration", () => {
       const claims = [draft, template];
       expect(await a.append(claims, root(project(claims)))).toMatchObject({ type: "pending" });
       const immediately = (await a.locus()).claims;
-      await a.promotion([template]).db.alarm();
+      await a.promotion().db.alarm();
       expect(source).toHaveBeenCalledTimes(2);
       expect(immediately).toContainEqual(draft);
       expect((await a.locus()).claims).not.toContainEqual(template);
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("caps pending promotions and drops jobs after exponential retries or their TTL", async () => {
+    const a = mirror("a"), lit = "Proposed label";
+    const template: Claim = { subject: id, predicate: "label", object: { lit }, strand: "template", read: "metadata-only",
+      pin: { source: "hgnc", url: "https://rest.genenames.org/fetch/hgnc_id/3236",
+        release: "test", field: "/response/docs/0/name", digest: await pinDigest(lit) } };
+    const source = vi.fn(async () => new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", source);
+    const time = vi.spyOn(Date, "now").mockReturnValue(120_000);
+    try {
+      const base = { id, claims: [template], delta: root(project([template])) };
+      expect(await a.append([template])).toMatchObject({ type: "pending" });
+      const outbox = a.promotion();
+      for (const due of [120_000, 180_000, 300_000, 540_000]) {
+        expect(outbox.storage.alarm).toBe(due);
+        time.mockReturnValue(due);
+        await a.promotion().db.alarm();
+      }
+      expect(source).toHaveBeenCalledTimes(8);
+      expect(outbox.storage.alarm).toBeNull();
+      expect(outbox.storage.m.size).toBe(0);
+      expect((await a.locus()).claims).not.toContainEqual(template);
+
+      for (let i = 0; i < 128; i++) {
+        expect(await outbox.db.enqueuePromotion({ ...base, delta: i.toString(16).padStart(64, "0") })).toBeNull();
+      }
+      expect(await a.append([template])).toMatchObject({ code: "promotion_full" });
+      time.mockReturnValue(540_000 + 15 * 60_000);
+      await a.promotion().db.alarm();
+      expect(source).toHaveBeenCalledTimes(8);
+      expect(await a.append([template])).toMatchObject({ type: "pending" });
+    } finally {
+      time.mockRestore();
       vi.unstubAllGlobals();
     }
   });

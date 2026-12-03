@@ -16,13 +16,17 @@ const CHALLENGE_LIFETIME = 60_000;
 const MAX_CHALLENGES = 1024;
 const STAMP_BITS = 12;
 const CHALLENGES = "bit:challenges";
-const PROMOTION = "promotion";
+const PROMOTIONS = "promotions";
+const MAX_PROMOTIONS = 128;
+const MAX_ATTEMPTS = 4;
+const PROMOTION_TTL = 15 * 60_000;
 const PROMOTION_RETRY = 60_000;
 
 export type Env = { STORE: DurableObjectNamespace<Store> };
 type SealerEnv = Env & { VERIFIER: Fetcher; PORT_PINS?: Record<string, string>; PORT_LEVELS?: Record<string, string> };
 export type PortResult = { root: string; edge: string } | { code: Code };
 export type Promotion = { id: string; claims: Claim[]; delta: string };
+type PromotionSchedule = Record<string, { due: number; expires: number; attempts: number }>;
 export type JoinResult = { code: Code } | {
   root: string; previous: string; delta: string; step: string; count: number;
 };
@@ -193,9 +197,9 @@ export class Store extends DurableObject<SealerEnv> {
   }
 
   async alarm(): Promise<void> {
-    const job = await this.serial(PROMOTION, () => this.ctx.storage.get<Promotion>(PROMOTION));
-    if (job) {
-      await this.promote(job);
+    const schedule = await this.ctx.storage.get<PromotionSchedule>(PROMOTIONS);
+    if (schedule) {
+      await this.runPromotion(schedule);
       return;
     }
     await this.serial("edge", async () => {
@@ -214,27 +218,56 @@ export class Store extends DurableObject<SealerEnv> {
     else await this.ctx.storage.delete(CHALLENGES);
   }
 
-  async enqueuePromotion(job: Promotion): Promise<void> {
-    await this.serial(PROMOTION, async () => {
-      if (await this.ctx.storage.get(PROMOTION)) return;
-      await this.ctx.storage.setAlarm(Date.now());
-      await this.ctx.storage.put(PROMOTION, job);
+  async enqueuePromotion(job: Promotion): Promise<Code | null> {
+    return this.ctx.storage.transaction(async txn => {
+      const schedule = await txn.get<PromotionSchedule>(PROMOTIONS) ?? {};
+      if (Object.hasOwn(schedule, job.delta)) return null;
+      if (Object.keys(schedule).length >= MAX_PROMOTIONS) return "promotion_full";
+      const now = Date.now();
+      schedule[job.delta] = { due: now, expires: now + PROMOTION_TTL, attempts: 0 };
+      await txn.put({ [PROMOTIONS]: schedule, ["promotion:" + job.delta]: job });
+      await schedulePromotions(txn, schedule);
+      return null;
     });
   }
 
-  private async promote(job: Promotion): Promise<void> {
+  private async runPromotion(schedule: PromotionSchedule): Promise<void> {
+    const next = Object.entries(schedule).sort(([, a], [, b]) => a.due - b.due)[0];
+    if (!next || next[1].due > Date.now()) {
+      await this.ctx.storage.transaction(async txn => {
+        await schedulePromotions(txn, await txn.get<PromotionSchedule>(PROMOTIONS) ?? {});
+      });
+      return;
+    }
+    const [delta, { expires, attempts }] = next;
+    const key = "promotion:" + delta;
+    const job = expires > Date.now() ? await this.ctx.storage.get<Promotion>(key) : undefined;
+    const retry = job ? await this.promote(job, expires) : false;
+    const delay = PROMOTION_RETRY * 2 ** attempts;
+    await this.ctx.storage.transaction(async txn => {
+      const pending = await txn.get<PromotionSchedule>(PROMOTIONS) ?? {};
+      if (retry && attempts + 1 < MAX_ATTEMPTS && Date.now() + delay < expires) {
+        pending[delta] = { due: Date.now() + delay, expires, attempts: attempts + 1 };
+      } else {
+        delete pending[delta];
+        await txn.delete(key);
+      }
+      if (Object.keys(pending).length) await txn.put(PROMOTIONS, pending);
+      else await txn.delete(PROMOTIONS);
+      await schedulePromotions(txn, pending);
+    });
+  }
+
+  private async promote(job: Promotion, expires: number): Promise<boolean> {
     try {
       const checked = await this.env.VERIFIER.fetch("https://verifier.invalid/check", {
         method: "POST", body: JSON.stringify(job),
       });
-      if (!checked.ok && checked.status !== 422) {
-        await this.ctx.storage.setAlarm(Date.now() + PROMOTION_RETRY);
-        return;
-      }
-      if (checked.ok) await store(this.env).dahJoin(job.id, job.claims, job.delta);
-      await this.ctx.storage.delete(PROMOTION);
+      if (!checked.ok) return checked.status !== 422;
+      if (Date.now() < expires) await store(this.env).dahJoin(job.id, job.claims, job.delta);
+      return false;
     } catch {
-      await this.ctx.storage.setAlarm(Date.now() + PROMOTION_RETRY);
+      return true;
     }
   }
 
@@ -315,6 +348,12 @@ export class Store extends DurableObject<SealerEnv> {
   }
 }
 
+async function schedulePromotions(txn: DurableObjectTransaction, schedule: PromotionSchedule) {
+  const due = Object.values(schedule).map(job => job.due);
+  if (due.length) await txn.setAlarm(Math.min(...due));
+  else await txn.deleteAlarm();
+}
+
 export function store(env: Env): DurableObjectStub<Store> {
   return env.STORE.get(env.STORE.idFromName("genome"));
 }
@@ -323,8 +362,8 @@ export function challengeStore(env: Env, id: string): DurableObjectStub<Store> {
   return env.STORE.get(env.STORE.idFromName(scopeOf(id)));
 }
 
-export function promotionStore(env: Env, delta: string): DurableObjectStub<Store> {
-  return env.STORE.get(env.STORE.idFromName("promotion:" + delta));
+export function promotionStore(env: Env): DurableObjectStub<Store> {
+  return env.STORE.get(env.STORE.idFromName(PROMOTIONS));
 }
 
 export function portStore(env: Env, id: string, iface: string): DurableObjectStub<Store> {
