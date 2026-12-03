@@ -13,6 +13,11 @@ export const MAX_KEYS = 32;
 const MAX_BODY = 256 * 1024;
 const KEY = /^[ev]:[0-9a-f]{64}$/;
 const BRANCH = /^[ev]:[01]{0,256}$/;
+const GRAPH_ID = /^git:[a-z0-9_-]{1,32}(?![\s\S])$/;
+
+export function isGraphId(id: unknown): id is string {
+  return typeof id === "string" && GRAPH_ID.test(id);
+}
 
 export type Want = {
   helix: typeof MSG; type: "want"; id: string;
@@ -92,7 +97,7 @@ export function parseMsg(x: unknown): Want | Append | GraphAppend | PortAppend |
   const m = x as Record<string, unknown>;
   const id = typeof m.id === "string" ? m.id : null;
   if (m.helix !== MSG) return refuse(id, "bad_version");
-  if (!isId(id) && (id !== INDEX || m.type !== "want")) return refuse(id, "bad_id");
+  if (!isId(id) && !isGraphId(id) && (id !== INDEX || m.type !== "want")) return refuse(id, "bad_id");
   if (m.type === "want") {
     if (!fields(m, [...common, "root", "at", "after", "limit", "branch"], common)) return refuse(id, "bad_envelope");
     for (const k of ["root", "at"]) {
@@ -115,9 +120,11 @@ export function parseMsg(x: unknown): Want | Append | GraphAppend | PortAppend |
     return isPortEdge(m.edge) ? m as PortAppend : refuse(id, "bad_envelope");
   }
   if (m.type === "append" && !Object.hasOwn(m, "claims") && Object.hasOwn(m, "delta")) {
+    if (!isGraphId(id)) return refuse(id, "bad_id");
     return fields(m, [...common, "delta", "stamp"]) && checkGraph(m.delta) ? m as GraphAppend : refuse(id, "bad_envelope");
   }
   if (m.type === "append" && fields(m, [...common, "claims", "stamp", "delta"], [...common, "claims", "stamp"])) {
+    if (!isId(id)) return refuse(id, "bad_id");
     if (Object.hasOwn(m, "delta") && (typeof m.delta !== "string" || !HASH.test(m.delta))) return refuse(id, "root_mismatch");
     if (!Array.isArray(m.claims)) return refuse(id, "bad_claim");
     if (!m.claims.length) return refuse(id, "empty");

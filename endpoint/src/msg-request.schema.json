@@ -190,7 +190,7 @@
           "properties": {
             "helix": { "const": "msg/1" },
             "type": { "const": "append" },
-            "id": { "type": "string" },
+            "id": { "type": "string", "pattern": "^git:[a-z0-9_-]{1,32}(?![\\s\\S])$" },
             "delta": { "$ref": "#/$defs/gitGraph" },
             "stamp": { "$ref": "#/$defs/stamp" }
           },

@@ -80,7 +80,9 @@ Send `append` with `delta: { vertices, edges }` and a page-scoped stamp over
 the git/1 delta root. Vertices carry `id`, `payload`, `rank`, and `vid`;
 edges carry `eid`, `label`, `proof`, `src`, and `tgt`. The receiver checks
 the declared IDs and applies D1–D6 against its current graph. A raw graph
-starts empty and uses a page ID not already used for claims. Its head
+starts empty and uses a `git:` ID with 1–32 lowercase letters, digits,
+underscores, or hyphens after the colon. This keeps raw graphs separate
+from claim loci. Its head
 participates in the aggregate index and can be fetched by `want`/`have`.
 Raw vertices are not interpreted or rendered as claims.
 

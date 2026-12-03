@@ -1,7 +1,7 @@
 import { claimPayload, claimVertex, project, unionClaims } from "./lib/claim-git";
 import { EMPTY, branchHash, eid, graphHead, HASH, join, root, trie, verifyProof, vid, type Graph, type Proof, type Trie } from "./lib/git";
 import { claimShapeError, isId, predicateError, type Claim } from "./lib/model";
-import { checkEdge, checkVertex, fields, INDEX, indexHeads, MSG, parseMsgJson, type Want } from "./msg";
+import { checkEdge, checkVertex, fields, INDEX, indexHeads, isGraphId, MAX_KEYS, MSG, parseMsgJson, type Want } from "./msg";
 
 export type Mirror = { url: string; fetch(request: Request): Promise<Response> };
 const hash = (value: unknown): value is string => typeof value === "string" && HASH.test(value);
@@ -48,7 +48,7 @@ export async function fetchGraph(id: string, head: string, mirror: Mirror): Prom
     if (!fields(page, [...common, "vertices", "edges", "keys", "next"]) ||
       page.helix !== MSG || page.type !== "have" || page.id !== id || page.root !== head ||
       !hash(page.vertices) || !hash(page.edges) || graphHead(page.vertices, page.edges) !== head ||
-      !Array.isArray(page.keys) || page.keys.length > 32) throw new Error("root_mismatch");
+      !Array.isArray(page.keys) || page.keys.length > MAX_KEYS) throw new Error("root_mismatch");
     for (const entry of page.keys) {
       if (typeof entry?.key !== "string" || entry.key <= last) throw new Error("root_mismatch");
       const kind = entry.key[0] === "e" ? "e" : "v";
@@ -149,9 +149,10 @@ export async function reconcile(id: string, local: Claim[], mirrors: Mirror[]) {
 function indexEntry(value: unknown, expected: string, leaf: boolean): [string, string] {
   if (!fields(value, ["key", "vertex", "proof"])) throw new Error("root_mismatch");
   const { vertex } = checkedEntry(value, INDEX, expected, "v", leaf);
-  if (!vertex || vertex.rank !== 0 || !vertex.id.startsWith("index:") || !isId(vertex.id.slice(6)))
+  const id = vertex?.id.slice(6);
+  if (!vertex || vertex.rank !== 0 || !vertex.id.startsWith("index:") || (!isId(id) && !isGraphId(id)))
     throw new Error("root_mismatch");
-  return [vertex.id.slice(6), vertex.payload];
+  return [id, vertex.payload];
 }
 
 async function readIndex(mirror: Mirror, local: Trie): Promise<[string, string][]> {
