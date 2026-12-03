@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import Ajv2020 from "ajv/dist/2020";
 import { a2a, msgOf } from "../src/a2a";
 import { MAX_CLAIMS_PER_REPLY, MAX_EDITS, MSG, answerWant, parseMsg, speak, type Deps } from "../src/msg";
-import { foldRoot, rootEmpty, type Claim, type Locus } from "../src/lib/model";
+import { cid, foldRoot, rootEmpty, rootOf, type Claim, type Locus } from "../src/lib/model";
 import { b64url } from "../src/lib/bytes";
 import { signObject, verifyObject } from "../src/lib/crypto";
 import { b64json, unb64json, type Offer, type SettleResponse } from "../src/lib/x402";
@@ -278,6 +278,25 @@ describe("[test]NET-communication-protocol: msg/1 laws", () => {
 });
 
 describe("[test]NET-communication-protocol: bindings", () => {
+  it("advertises renderer 2 on Markdown that keeps a stronger refutation undisputed", async () => {
+    const { db, fetch, storage } = await net();
+    const id = "hgnc:3236";
+    const locus = (await db.locus(id))!;
+    const fact = locus.claims.find((claim) => claim.predicate === "label")!;
+    const first = { ...fact, predicate: "refutes", object: { cid: await cid(fact) } };
+    const weaker: Claim = { ...first, object: { cid: await cid(first) }, read: "abstract-read" };
+    const claims = [fact, first, weaker];
+    const root = await rootOf(claims);
+    storage.m.set(`locus:${id}`, { root, claims });
+    const response = await fetch(new Request(`${ORIGIN}/wiki/${id}`));
+    expect(response.headers.get("Helix-Root")).toBe(root);
+    expect(response.headers.get("Helix-Renderer")).toBe("2");
+    expect(response.headers.get("Content-Type")).toMatch(/^text\/markdown/);
+    const markdown = await response.text();
+    expect(markdown).toContain("## Refuted");
+    expect(markdown).not.toContain("## Disputed");
+  });
+
   it("GET /wiki/{id}?have= is the same answer as POST /msg want", async () => {
     const { db, fetch, post } = await net();
     const locus = (await db.locus("hgnc:3236")) as Locus;

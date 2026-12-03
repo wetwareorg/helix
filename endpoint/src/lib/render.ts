@@ -1,7 +1,7 @@
 // systems/serve-endpoint.md §Rendering: protein is made from DNA at request time.
 import { CHECKED, cid, readRank, type Claim, type Locus } from "./model";
 
-export const RENDERER = "1";
+export const RENDERER = "2";
 
 const VERB: Record<string, string> = {
   "same-as": "is the same as",
