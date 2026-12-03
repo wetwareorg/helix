@@ -218,7 +218,7 @@ export class Store extends DurableObject<SealerEnv> {
     else await this.ctx.storage.delete(CHALLENGES);
   }
 
-  async enqueuePromotion(job: Promotion): Promise<Code | null> {
+  async enqueuePromotion(job: Promotion): Promise<"promotion_full" | null> {
     return this.ctx.storage.transaction(async txn => {
       const schedule = await txn.get<PromotionSchedule>(PROMOTIONS) ?? {};
       if (Object.hasOwn(schedule, job.delta)) return null;

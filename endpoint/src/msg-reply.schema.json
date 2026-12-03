@@ -176,6 +176,7 @@
             "id": {
               "type": "string"
             },
+            "promotion": { "const": "promotion_full" },
             "result": {
               "type": "object",
               "properties": {

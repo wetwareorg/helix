@@ -65,7 +65,9 @@ a 108-byte step. Template submissions are `pending` until their claims are visib
 through a read; a pending response is not proof of promotion. On an existing page,
 valid scratch claims in a mixed submission join before template verification.
 The pending reply follows a durable outbox write. The outbox holds at most
-128 pending jobs; new jobs at capacity receive `promotion_full`. An alarm
+128 pending jobs. At capacity, a template-only submission is refused with
+`promotion_full`; a mixed submission with committed scratch returns `joined`
+for the scratch and `promotion: "promotion_full"` for the unqueued template. An alarm
 retries unavailable authority paths with one-, two-, and four-minute backoff,
 then drops the job. The 15-minute TTL starts at the first verification attempt,
 not while the job waits in the queue. A definite refusal does

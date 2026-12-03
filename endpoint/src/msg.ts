@@ -35,7 +35,7 @@ type BranchReply = {
 } & ({ left: string; right: string } | { entry: Entry });
 export type Reply = Have | Same | Refuse | BranchReply
   | (Challenge & Exclude<Awaited<ReturnType<Store["issue"]>>, { code: Code }>)
-  | { helix: typeof MSG; type: "joined"; id: string; result: Exclude<JoinResult, { code: Code }> }
+  | { helix: typeof MSG; type: "joined"; id: string; result: Exclude<JoinResult, { code: Code }>; promotion?: "promotion_full" }
   | { helix: typeof MSG; type: "port"; id: string; result: Exclude<PortResult, { code: Code }> }
   | { helix: typeof MSG; type: "pending"; id: string; delta: string };
 

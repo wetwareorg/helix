@@ -404,6 +404,14 @@ describe("git/1 and bit/1 endpoint integration", () => {
         expect(await outbox.db.enqueuePromotion({ ...base, delta: i.toString(16).padStart(64, "0") })).toBeNull();
       }
       expect(await a.append([template])).toMatchObject({ code: "promotion_full" });
+      const draft = scratch("2780");
+      const mixed = await a.append([draft, template]);
+      const visible = await a.locus();
+      expect(visible.claims).toContainEqual(draft);
+      expect(visible.claims).not.toContainEqual(template);
+      expect(mixed).toMatchObject({ type: "joined", promotion: "promotion_full", result: { root: visible.root } });
+      const replySchema = new Ajv2020().compile(replySpec);
+      expect(replySchema(mixed), JSON.stringify(replySchema.errors)).toBe(true);
     } finally {
       time.mockRestore();
       vi.unstubAllGlobals();

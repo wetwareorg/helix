@@ -83,15 +83,19 @@ async function append(message: Append, env: Env): Promise<Reply> {
   if (claims.some(claim => claim.strand === "template")) {
     const scratch = claims.filter(claim => claim.strand === "scratch");
     let templates = claims, delta = commitment;
+    let scratchResult: Extract<JoinResult, { root: string }> | undefined;
     if (prior && scratch.length) {
       const result = await seal(JSON.stringify({ id, claims: scratch, delta: root(project(scratch)) }));
       const joined: JoinResult = await result.json();
       if ("code" in joined) return refuse(id, joined.code);
+      scratchResult = joined;
       templates = claims.filter(claim => claim.strand === "template");
       delta = root(project(templates));
     }
     const queued = await promotionStore(env).enqueuePromotion({ id, claims: templates, delta });
-    if (queued) return refuse(id, queued);
+    if (queued) return scratchResult
+      ? { helix: MSG, type: "joined", id, result: scratchResult, promotion: queued }
+      : refuse(id, queued);
     return { helix: MSG, type: "pending", id, delta: commitment };
   }
   const result = await seal(body);
