@@ -76,7 +76,7 @@ Send `append` with `edge: { src, dst, out, iface, combine }` and a page-scoped
 stamp whose payload is the catalog port/1 edge ID. The receiver unions valid
 edges for the `(id, iface)` cut and returns `port { result: { edge, root } }`
 with the edge ID and joined head, or a refusal. Incompatible combines or a
-multi-edge `none`/`id` cut produce no new head.
+multi-edge `none`/`id` cut produce no new head. Refused edges are not stored.
 
 The private sealer uses receiver-configured JSON maps `PORT_PINS` (interface
 digest to hex bytes) and `PORT_LEVELS` (edge ID to hex replayed levels).

@@ -216,6 +216,21 @@ describe("git/1 and bit/1 endpoint integration", () => {
     expect(await a.post(weights)).toMatchObject({ code: "root_mismatch" });
   });
 
+  it("does not retain a refused conflicting port edge", async () => {
+    const cat = portVectors.edges.cat as PortEdge[];
+    const max = portVectors.edges.max[0] as PortEdge;
+    const config = { PORT_PINS: { [portVectors.iface]: portVectors.pin_blob_hex },
+      PORT_LEVELS: Object.fromEntries([...portVectors.levels_raw.cat, ...portVectors.levels_raw.max]
+        .map(row => [row.edge_id, row.levels_hex])) };
+    const a = mirror("a", config);
+    async function submit(edge: PortEdge) {
+      return a.post(stamped({ helix: MSG, type: "append", id, edge, stamp: null }, await a.postage(id, portId(edge))));
+    }
+    expect(await submit(cat[0])).toMatchObject({ type: "port" });
+    expect(await submit(max)).toMatchObject({ type: "refuse", code: "combine_conflict" });
+    expect(await submit(cat[1])).toMatchObject({ type: "port", result: { root: portVectors.heads.cat.head } });
+  });
+
   it("refuses absent, weak, mismatched and replayed stamps and mismatched roots", async () => {
     const a = mirror("a"), claims = [scratch("1440")];
     const base: Append = { helix: MSG, type: "append", id, claims, stamp: null };

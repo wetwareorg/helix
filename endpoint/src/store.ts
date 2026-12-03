@@ -287,11 +287,8 @@ export class Store extends DurableObject<SealerEnv> {
         if (typeof raw === "string" && /^(?:[0-9a-f]{2})*$/.test(raw)) levels.set(id, unhex(raw));
       }
       try {
-        if (!current.has("port:" + key)) {
-          joinCut([edge], levels, pins);
-          await storage.put("port:" + key, edge);
-        }
         const { head } = joinCut([...edges.values()], levels, pins);
+        if (!current.has("port:" + key)) await storage.put("port:" + key, edge);
         return { root: head, edge: key };
       } catch (e) {
         if (e instanceof PortRefusal) return { code: e.code };
