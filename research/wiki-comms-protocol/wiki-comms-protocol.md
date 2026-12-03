@@ -46,7 +46,7 @@ Today most pages hold one paper label, so a delta saves little and the gain come
 
 ## 4. Proposed principle
 
-**P17. Check the message, not the messenger.** Accept a message on a check the receiver can run itself on content re-derived from its source, never on the sender's identity, key or signature.
+**P17. Check the message, not the messenger.** Accept a message on a check the receiver can run itself on content re-derived from its source, never on the sender's identity, key or signature. P17 is P5 applied to messages, not a separate principle: an exact anchor is a check the receiver runs on re-derived content, so P5 already rules out belief on a signature ([`research/first-principles`](https://github.com/wetwareorg/research/tree/main/first-principles), WET-170).
 
 - *Why it is new.* P10 says re-derive state rather than forward it, and P6 says spend on checking. Neither speaks to identity. Under P = NP, identity is exactly what stops being checkable, so this rule is the only one of the three that changes the protocol.
 - *How it fits.* P16 (authority is a reference, narrowed by meet) still governs who may *call* the sealer. P17 governs what a receiver *believes*. Authority sits in isolated processes and nonces; belief comes from re-reads.
