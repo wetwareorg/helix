@@ -439,7 +439,7 @@ describe("git/1 and bit/1 endpoint integration", () => {
     });
     expect(await send(coneMirror, untrustedEdge)).toMatchObject({ type: "refuse", code: "unpinned" });
 
-    // HOTL + P==NP: Steward lifecycle verbs and PQ signature fields are refused on msg/1.
+    // HOTL (Human Out of the Loop) + P==NP: Charter lifecycle verbs and PQ signature fields are refused on msg/1.
     for (const verb of ["charter", "amend", "stop"]) {
       expect(await live.post({ helix: MSG, type: verb, id })).toMatchObject({ type: "refuse", code: "bad_envelope" });
     }
