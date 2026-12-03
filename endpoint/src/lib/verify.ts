@@ -15,6 +15,7 @@ import type { Offer, PaymentPayload } from "./x402";
 
 const MAX_CLAIMS = 32;
 const MAX_FETCHES = 64;
+const MAX_PARALLEL_FETCHES = 6;
 
 export type CheckInput = {
   payload: PaymentPayload;
@@ -32,17 +33,32 @@ function same(a: Json, b: Json): boolean {
 }
 
 class Fetcher {
-  private cache = new Map<string, Fetched>();
-  count = 0;
+  private cache = new Map<string, Promise<Fetched>>();
+  private active = 0;
+  private waiting: (() => void)[] = [];
 
   async get(url: string): Promise<Fetched | "too_many"> {
     const hit = this.cache.get(url);
     if (hit) return hit;
-    if (this.count >= MAX_FETCHES) return "too_many";
-    this.count++;
-    const got = await fetchJson(url);
+    if (this.cache.size >= MAX_FETCHES) return "too_many";
+    const got = this.fetch(url);
     this.cache.set(url, got);
     return got;
+  }
+
+  private async fetch(url: string): Promise<Fetched> {
+    if (this.active >= MAX_PARALLEL_FETCHES) {
+      await new Promise<void>((resolve) => this.waiting.push(resolve));
+    } else {
+      this.active++;
+    }
+    try {
+      return await fetchJson(url);
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.active--;
+    }
   }
 }
 
@@ -161,9 +177,11 @@ export async function checkEdit(input: CheckInput): Promise<Code | null> {
   }
 
   // 16-17. the pinned value still hashes, and it states the claim
+  const pinned = await Promise.all(templates.map((c) => fetcher.get(c.pin!.url)));
+  let i = 0;
   for (const c of templates) {
     const pin = c.pin!;
-    const got = await fetcher.get(pin.url);
+    const got = pinned[i++];
     if (got === "too_many") return "too_large";
     if (got.state === "unavailable") return "unavailable";
     if (got.state === "absent") return "evidence_mismatch";
@@ -209,9 +227,14 @@ export async function checkEdit(input: CheckInput): Promise<Code | null> {
     const target = pinTarget(c);
     if (target?.kind === "paper") papers.add(target.paper);
   }
-  for (const paper of papers) {
-    const verdict = await gate(paper, (u) => fetcher.get(u));
-    if (verdict !== "clear") return verdict;
+  const paperList = [...papers];
+  for (let i = 0; i < paperList.length; i += MAX_PARALLEL_FETCHES) {
+    const verdicts = await Promise.all(paperList.slice(i, i + MAX_PARALLEL_FETCHES).map((paper) =>
+      gate(paper, (u) => fetcher.get(u))
+    ));
+    for (const verdict of verdicts) {
+      if (verdict !== "clear") return verdict;
+    }
   }
 
   return null;

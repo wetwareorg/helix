@@ -166,14 +166,12 @@ export function pointer(doc: Json, path: string): Json | undefined {
   let cur: Json | undefined = doc;
   for (const rawPart of path.split("/").slice(1)) {
     const part = rawPart.replace(/~1/g, "/").replace(/~0/g, "~");
-    if (cur === null || cur === undefined) return undefined;
+    if (!cur || typeof cur !== "object" || !Object.hasOwn(cur, part)) return undefined;
     if (Array.isArray(cur)) {
       if (!/^(0|[1-9][0-9]*)$/.test(part)) return undefined;
       cur = cur[Number(part)];
-    } else if (typeof cur === "object") {
-      cur = (cur as Record<string, Json>)[part];
     } else {
-      return undefined;
+      cur = cur[part];
     }
   }
   return cur;
@@ -255,7 +253,7 @@ export type Get = (url: string) => Promise<Fetched | "too_many">;
 // Europe PMC flags a withdrawn or removed preprint by pubType, not as a retraction.
 const WITHDRAWN = ["Retracted Publication", "Preprint-withdrawal", "Preprint-removal"];
 
-const DOI = /^10\.[0-9]{4,9}\/[-._;()/:A-Za-z0-9]+$/;
+const DOI = /^10\.[0-9]{4,9}\/[^\s\uD800-\uDFFF]+$(?![\s\S])/u;
 
 /** The three-source retraction gate for a `pmid:` or `ppr:` paper; `get` counts and caches the edit's fetches. */
 export async function gate(paper: string, get: Get): Promise<"clear" | "retracted" | "unavailable" | "too_large"> {
@@ -275,22 +273,22 @@ export async function gate(paper: string, get: Get): Promise<"clear" | "retracte
   // A preprint has no PMID, so OpenAlex is asked by DOI; with no DOI, Europe PMC decides alone.
   const openalexUrl = ns === "pmid" ? `https://api.openalex.org/works/pmid:${ref}`
     : doiOk ? `https://api.openalex.org/works/doi:${encodeURIComponent(doi)}` : null;
-  if (openalexUrl) {
-    const openalex = await get(openalexUrl);
-    if (openalex === "too_many") return "too_large";
-    if (openalex.state === "unavailable") return "unavailable";
-    if (openalex.state === "ok" && pointer(openalex.body, "/is_retracted") === true) return "retracted";
+  const [openalex, crossref] = await Promise.all([
+    openalexUrl ? get(openalexUrl) : null,
+    doiOk ? get(`https://api.crossref.org/works/${encodeURIComponent(doi)}`) : null,
+  ]);
+  if (openalex !== "too_many" && openalex?.state === "ok" && pointer(openalex.body, "/is_retracted") === true) {
+    return "retracted";
   }
-
-  if (!doiOk) return typeof doi === "string" ? "unavailable" : "clear";
-  const crossref = await get(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
-  if (crossref === "too_many") return "too_large";
-  if (crossref.state === "unavailable") return "unavailable";
-  if (crossref.state === "ok") {
+  if (crossref !== "too_many" && crossref?.state === "ok") {
     const updatedBy = pointer(crossref.body, "/message/updated-by");
     if (Array.isArray(updatedBy) && updatedBy.some((u) => pointer(u, "/type") === "retraction")) {
       return "retracted";
     }
+  }
+  if (openalex === "too_many" || crossref === "too_many") return "too_large";
+  if (openalex?.state === "unavailable" || crossref?.state === "unavailable" || (!doiOk && typeof doi === "string")) {
+    return "unavailable";
   }
   return "clear";
 }

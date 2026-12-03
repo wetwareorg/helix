@@ -56,7 +56,8 @@ export async function classify(claims: Claim[]): Promise<Sections> {
     if (c.predicate !== "refutes" || !live[i]) continue;
     const target = index.get(("cid" in c.object ? c.object.cid : "") as string);
     if (target === undefined) continue;
-    if (claims[target].predicate === "refutes" && readRank(c.read) >= readRank(claims[target].read)) {
+    if (claims[target].predicate === "refutes") {
+      if (readRank(c.read) < readRank(claims[target].read)) continue;
       live[target] = false;
     }
     if (readRank(c.read) >= CHECKED) refuted.add(target);

@@ -1,7 +1,7 @@
 // The helix data model: IDs (contract §0), the three molecules (§1), the algebra (§3)
 // and the predicate table (§3). Codes are the contract's §5 refusal codes.
 import { jcs, type Json } from "./jcs";
-import { digestHex, isKey, sha256hex } from "./crypto";
+import { digestHex, isKey, isSignature, sha256hex } from "./crypto";
 import { utf8 } from "./bytes";
 
 export type Code =
@@ -154,7 +154,7 @@ export function claimShapeError(c: unknown): Code | null {
     if (!isObject(c.pin)) return "unpinned";
   } else {
     if (c.pin !== null) return "bad_claim";
-    if (c.read !== "unread") return "bad_claim";
+    if (c.read !== "unread" || "attest" in c) return "bad_claim";
   }
   if (c.pin !== null) {
     const p = c.pin as Record<string, unknown>;
@@ -171,7 +171,7 @@ export function claimShapeError(c: unknown): Code | null {
     if (c.attest.length > 4) return "too_large";
     for (const a of c.attest) {
       if (!isObject(a) || Object.keys(a).length !== ATTEST_FIELDS.length) return "bad_claim";
-      if (!isKey(a.reader) || typeof a.sig !== "string") return "bad_claim";
+      if (!isKey(a.reader) || !isSignature(a.sig)) return "bad_claim";
       if (typeof a.read !== "string" || readRank(a.read) < 0) return "bad_claim";
     }
   }
