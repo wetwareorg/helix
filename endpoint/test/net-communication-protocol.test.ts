@@ -6,6 +6,7 @@ import requestSpec from "../src/msg-request.schema.json";
 import replySpec from "../src/msg-reply.schema.json";
 import portVectors from "../../critic/vectors/port-1.json";
 import { spawnSync } from "node:child_process";
+import { env as processEnv } from "node:process";
 import { URL as NodeURL } from "node:url";
 import endpoint from "../src/endpoint";
 import sealer from "../src/sealer";
@@ -71,13 +72,104 @@ const id = "hgnc:3236";
 const scratch = (lit: string): Claim => ({ subject: id, predicate: "length", object: { lit },
   strand: "scratch", pin: null, read: "unread" });
 
+it.runIf(!!processEnv.STACK_TRANSCRIPT)("runs the pinned cross-repo stack and exports the live transcript", async () => {
+  const python = (operation: string, input?: unknown) => {
+    const args = [processEnv.STACK_WEB_STEP!, operation];
+    if (operation === "canonicalize") args.push(processEnv.STACK_TRANSCRIPT!);
+    const run = spawnSync(processEnv.WEB_PYTHON!, args, {
+      encoding: "utf8", input: input === undefined ? undefined : JSON.stringify(input),
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (run.error || run.status !== 0) throw new Error(run.error?.message ?? run.stderr);
+    return run.stdout;
+  };
+  const web = JSON.parse(python("fixture")) as {
+    deltas: Record<"A" | "B" | "tampered", GraphAppend["delta"]>;
+    root: string;
+    port: { edge: PortEdge; pin: string; levels: string; id: string; root: string };
+  };
+  const pins = { PORT_PINS: { [web.port.edge.iface]: web.port.pin }, PORT_LEVELS: { [web.port.id]: web.port.levels } };
+  const mirrors = { A: mirror("stack-a", pins), B: mirror("stack-b", pins) };
+  type Name = keyof typeof mirrors;
+  const id = "git:astronaut-64";
+  const events: object[] = [];
+  const challenge = async (name: Name) => {
+    const reply = await mirrors[name].post({ helix: MSG, type: "challenge", id });
+    if (reply.type !== "challenge") throw new Error(JSON.stringify(reply));
+    return reply;
+  };
+  const proposal = async (name: Name, delta: GraphAppend["delta"], weak = false) => {
+    const issued = await challenge(name);
+    const stamp: unknown = JSON.parse(python("mint", { challenge: issued, delta, bits: issued.bits - Number(weak) }));
+    return { delta, stamp, challenge: issued.challenge };
+  };
+  const post = (name: Name, { delta, stamp }: Awaited<ReturnType<typeof proposal>>) =>
+    mirrors[name].post({ helix: MSG, type: "append", id, delta, stamp });
+  const [first, second] = await Promise.all([proposal("A", web.deltas.A), proposal("B", web.deltas.B)]);
+  const heads = { A: root(EMPTY), B: root(EMPTY) };
+  const accept = (name: Name, submitted: typeof first, reply: Reply) => {
+    if (reply.type !== "joined") throw new Error(JSON.stringify(reply));
+    expect(reply.result.previous).toBe(heads[name]);
+    heads[name] = reply.result.root;
+    events.push({ kind: "append", mirror: name, ...submitted, previous_root: reply.result.previous,
+      delta_root: reply.result.delta, root: reply.result.root, step: reply.result.step });
+  };
+  const [a, b] = await Promise.all([post("A", first), post("B", second)]);
+  accept("A", first, a);
+  accept("B", second, b);
+  expect(heads.A).not.toBe(heads.B);
+  const refuse = async (submitted: typeof first, code: string) => {
+    expect(await post("A", submitted)).toMatchObject({ type: "refuse", code });
+    events.push({ kind: "refuse", mirror: "A", code, ...submitted });
+  };
+  await refuse(first, "stale_challenge");
+  await refuse(await proposal("A", web.deltas.A, true), "weak_stamp");
+  await refuse({ ...await proposal("A", web.deltas.A), delta: web.deltas.tampered }, "stamp_mismatch");
+
+  const portChallenge = await challenge("A");
+  const stamp: unknown = JSON.parse(python("mint", { challenge: portChallenge, port_id: web.port.id, bits: portChallenge.bits }));
+  expect(await mirrors.A.post({ helix: MSG, type: "append", id, edge: web.port.edge, stamp }))
+    .toMatchObject({ type: "port", result: { root: web.port.root, edge: web.port.id } });
+
+  const local = Object.fromEntries(Object.entries((await mirrors.A.db.genome()).loci).map(([id, locus]) => [id, locus.root]));
+  for (const [from, to] of [["A", "B"], ["B", "A"]] as const) {
+    const source = mirrors[from], destination = mirrors[to];
+    let slices = 0;
+    const observed = { ...source, fetch: async (request: Request) => {
+      const message = await request.clone().json() as Want;
+      if (message.id === INDEX && message.branch) slices++;
+      return source.fetch(request);
+    } };
+    const previous_root = heads[to];
+    const changed = await reconcileIndex({ ...local, [id]: previous_root }, [observed, destination]);
+    expect(changed.get(id)).toEqual(new Set([heads[from]]));
+    expect(slices).toBeGreaterThan(0);
+    const delta = await fetchGraph(id, heads[from], observed);
+    const synced = await destination.db.graphJoin(id, delta);
+    expect(synced).toMatchObject({ previous: previous_root, root: web.root });
+    if ("code" in synced) throw new Error(synced.code);
+    heads[to] = synced.root;
+    events.push({ kind: "sync", from, to, previous_root, root: synced.root });
+  }
+  for (const mirror of Object.values(mirrors)) {
+    expect(await mirror.post({ helix: MSG, type: "want", id, root: web.root }))
+      .toMatchObject({ type: "same", root: web.root });
+  }
+  python("canonicalize", {
+    format: "git1-transcript/1", catalog: processEnv.STACK_CATALOG_SHA,
+    scope: portChallenge.scope, min_bits: portChallenge.bits, mirrors: heads, events,
+  });
+}, 30_000);
+
 it("admits root-stamped raw graphs, verifies IDs and D1–D6, and serves lossless graph proofs", async () => {
   const a = mirror("raw");
-  const id = "dna:bc3526c34da04446936aba933f096ef1";
+  const id = "git:raw";
   const base = { vertices: [{ id, rank: 1n << 63n, payload: "01".repeat(32) }], edges: [] };
   const delta = wireGraph(base);
   const append: GraphAppend = { helix: MSG, type: "append", id, delta, stamp: null };
   const stamp = await a.postage(id, root(base));
+  expect(await a.post(stamped({ ...append, id: "hgnc:99999999" }, stamp)))
+    .toMatchObject({ type: "refuse", code: "bad_id" });
   const send = (delta: GraphAppend["delta"], stamp: Awaited<ReturnType<typeof a.postage>>) =>
     a.post(stamped({ ...append, delta }, stamp));
   const joined = await send(delta, stamp);
