@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { a2a, askOf, versionOk } from "../src/a2a";
+import { b64json, unb64json } from "../src/lib/x402";
 
 const rpc = (method: string, params: unknown = {}, headers: Record<string, string> = {}) =>
   new Request("https://getwetware.xyz/a2a", {
@@ -38,6 +39,21 @@ describe("A2A JSON-RPC binding", () => {
     await a2a(rpc("SendMessage", { message: msg }), "https://getwetware.xyz", dispatch);
     expect(seen.at(-1)!.method).toBe("POST");
     expect(seen.at(-1)!.headers.get("PAYMENT-SIGNATURE")).toBe("eyJ4IjoxfQ==");
+  });
+
+  it("uses the x402 encoder for a large UTF-8 payment", async () => {
+    const payment = { note: "α".repeat(66_000) };
+    const ask = askOf({ parts: [{ data: { skill: "edit", id: "pdb:1M17", payment } }] });
+    expect(ask?.payment).toBe(b64json(payment));
+    expect(unb64json(ask!.payment!)).toEqual(payment);
+  });
+
+  it("refuses an invalid Ask ID with a plain JSON-RPC params error before dispatch", async () => {
+    const before = seen.length;
+    const message = { parts: [{ data: { skill: "read", id: "invalid:page" } }] };
+    const res = await (await a2a(rpc("SendMessage", { message }), "https://getwetware.xyz", dispatch)).json();
+    expect(res).toEqual({ jsonrpc: "2.0", id: 7, error: { code: -32602, message: "Invalid parameters" } });
+    expect(seen).toHaveLength(before);
   });
 
   it("answers task, streaming and unknown methods with A2A error codes", async () => {
@@ -89,6 +105,24 @@ describe("A2A JSON-RPC binding", () => {
     const out = (await (await a2a(req, "https://getwetware.xyz", dispatch)).json()) as any[];
     expect(out.map((r) => r.id)).toEqual([1, 2]);
     expect(seen.at(-1)!.url).toBe("https://getwetware.xyz/wiki/hgnc:3236");
+  });
+
+  it("refuses oversized RPC batches and counts nested msg edits before dispatch", async () => {
+    const before = seen.length;
+    const rpcBatch = async (batch: unknown[]) => {
+      const request = new Request("https://getwetware.xyz/a2a", {
+        method: "POST", headers: { "A2A-Version": "1.0" }, body: JSON.stringify(batch),
+      });
+      return (await a2a(request, "https://getwetware.xyz", dispatch)).json();
+    };
+    const call = (data: unknown) => ({
+      jsonrpc: "2.0", method: "SendMessage", id: 7, params: { message: { parts: [{ data }] } },
+    });
+    const error = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request payload validation error" } };
+    expect(await rpcBatch(Array(17).fill(call({ id: "pdb:1M17" })))).toEqual(error);
+    const edit = { helix: "msg/1", type: "edit", id: "pdb:1M17" };
+    expect(await rpcBatch([call([edit, edit, edit]), call([edit, edit])])).toEqual(error);
+    expect(seen).toHaveLength(before);
   });
 
   it("finds no helix request in prose", () => {

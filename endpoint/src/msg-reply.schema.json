@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Helix msg/1 reply",
+  "oneOf": [
+    { "$ref": "#/$defs/reply" },
+    { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/reply" } }
+  ],
+  "$defs": {
+    "reply": {
+      "oneOf": [{ "$ref": "#/$defs/have" }, { "$ref": "#/$defs/same" }, { "$ref": "#/$defs/refuse" }, { "$ref": "#/$defs/offer" }]
+    },
+    "id": { "type": "string", "pattern": "^[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}$" },
+    "root": { "type": "string", "pattern": "^[0-9a-f]{64}$", "minLength": 64, "maxLength": 64 },
+    "count": { "type": "integer", "minimum": 0 },
+    "read": { "enum": ["unread", "metadata-only", "abstract-read", "fulltext-claim-checked", "second-read", "human-oracle"] },
+    "pin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "release", "url", "field", "digest"],
+      "properties": {
+        "source": { "type": "string" }, "release": { "type": "string" }, "url": { "type": "string" },
+        "field": { "type": "string" }, "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      }
+    },
+    "attestation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reader", "read", "sig"],
+      "properties": {
+        "reader": { "type": "string", "pattern": "^[-_A-Za-z0-9]{43}$" },
+        "read": { "$ref": "#/$defs/read" },
+        "sig": { "type": "string", "pattern": "^[-_A-Za-z0-9]{86}$" }
+      }
+    },
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subject", "predicate", "object", "strand", "pin", "read"],
+      "properties": {
+        "subject": { "$ref": "#/$defs/id" },
+        "predicate": { "type": "string" },
+        "object": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "cid": { "type": "string", "pattern": "^cid:[0-9a-f]{64}$" },
+            "lit": { "type": "string" }
+          }
+        },
+        "strand": { "enum": ["template", "scratch"] },
+        "pin": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/pin" }] },
+        "read": { "$ref": "#/$defs/read" },
+        "attest": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/attestation" } }
+      }
+    },
+    "settle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["success", "transaction", "network", "payer", "extensions"],
+      "properties": {
+        "success": { "const": true },
+        "transaction": { "$ref": "#/$defs/root" },
+        "network": { "const": "helix:2" },
+        "payer": { "type": "string" },
+        "extensions": { "type": "object", "required": ["helix-receipt"] }
+      }
+    },
+    "have": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["helix", "type", "id", "from", "root", "count", "claims", "content", "more"],
+      "properties": {
+        "helix": { "const": "msg/1" },
+        "type": { "const": "have" },
+        "id": { "$ref": "#/$defs/id" },
+        "from": { "$ref": "#/$defs/root" },
+        "root": { "$ref": "#/$defs/root" },
+        "count": { "$ref": "#/$defs/count" },
+        "claims": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/claim" } },
+        "content": { "const": "data" },
+        "more": { "type": "boolean" },
+        "at": { "$ref": "#/$defs/root" },
+        "settle": { "$ref": "#/$defs/settle" }
+      },
+      "if": { "properties": { "more": { "const": true } } },
+      "then": { "required": ["at"], "not": { "required": ["settle"] } },
+      "else": { "not": { "required": ["at"] } }
+    },
+    "same": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["helix", "type", "id", "root", "count"],
+      "properties": {
+        "helix": { "const": "msg/1" },
+        "type": { "const": "same" },
+        "id": { "$ref": "#/$defs/id" },
+        "root": { "$ref": "#/$defs/root" },
+        "count": { "$ref": "#/$defs/count" }
+      }
+    },
+    "refuse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["helix", "type", "id", "code"],
+      "properties": {
+        "helix": { "const": "msg/1" },
+        "type": { "const": "refuse" },
+        "id": { "type": ["string", "null"] },
+        "code": { "type": "string", "pattern": "^[a-z_]+$" }
+      }
+    },
+    "offer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["helix", "type", "id", "parent", "count", "nonce", "expires", "x402"],
+      "properties": {
+        "helix": { "const": "msg/1" },
+        "type": { "const": "offer" },
+        "id": { "$ref": "#/$defs/id" },
+        "parent": { "$ref": "#/$defs/root" },
+        "count": { "$ref": "#/$defs/count" },
+        "nonce": { "$ref": "#/$defs/root" },
+        "expires": { "type": "string", "format": "date-time" },
+        "x402": { "type": "object" }
+      }
+    }
+  }
+}

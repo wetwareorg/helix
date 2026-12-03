@@ -253,7 +253,7 @@ export type Get = (url: string) => Promise<Fetched | "too_many">;
 // Europe PMC flags a withdrawn or removed preprint by pubType, not as a retraction.
 const WITHDRAWN = ["Retracted Publication", "Preprint-withdrawal", "Preprint-removal"];
 
-const DOI = /^10\.[0-9]{4,9}\/[^\s\uD800-\uDFFF]+$(?![\s\S])/u;
+const DOI = /^10\.[0-9]{4,9}\/[^\s\uD800-\uDFFF]+$/u;
 
 /** The three-source retraction gate for a `pmid:` or `ppr:` paper; `get` counts and caches the edit's fetches. */
 export async function gate(paper: string, get: Get): Promise<"clear" | "retracted" | "unavailable" | "too_large"> {
