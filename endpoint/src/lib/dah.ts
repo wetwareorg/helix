@@ -1,12 +1,8 @@
-// join-semilattice::DAH (directed acyclic hypergraph) codec & Critic receipt verifier.
-// Frozen byte contract: wetwareorg/catalog systems/dah-2.md (%og-dah/1).
-// Workers never bundle sp1-sdk or WASM BN254 pairing; they verify schema, rank-monotone
-// DAH invariants, 112-byte O(x) roots, and pinned (vkey, oxSha256, proofDigest) receipts.
+// Frozen wetwareorg/catalog %og-dah/1 compatibility codec.
 import { hex, utf8 } from "./bytes";
 import { cid, HEX64, type Claim, type Locus } from "./model";
 
 export const DAH_VERSION = 2;
-export const OX_LEN = 112;
 
 export type DahVertex = {
   id: string;
@@ -30,13 +26,6 @@ export type DahDelta = {
 export type DahState = {
   vertices: Record<string, number>; // vid hex -> rank
   edges: string[]; // sorted unique eid hexes
-};
-
-export type CriticReceipt = {
-  vkey: string;
-  ox_hex: string;
-  proof_digest: string;
-  anchored_tx?: string;
 };
 
 export type DahRefusal =
@@ -286,93 +275,6 @@ export async function dahRootStream(
   return hex(h.digest());
 }
 
-/**
- * `dahRoot(G)` and `dahRoot(G ⊔ Δ)` in two streamed passes over `G` (one counts, one hashes), merging
- * `Δ`'s sorted ids in as it goes, so neither graph is ever held in memory. Also returns `maxRank(G ⊔ Δ)`.
- */
-export async function dahRootsStream(
-  vertexPages: (each?: (rank: number) => void) => AsyncIterable<string[]>,
-  edgePages: () => AsyncIterable<string[]>,
-  delta: DahState,
-): Promise<{ prevRoot: string; nextRoot: string; maxRank: number }> {
-  const extra = [Object.keys(delta.vertices).sort(), [...new Set(delta.edges)].sort()];
-  const walk = async (pages: AsyncIterable<string[]>, more: string[], prev: (id: string) => void, next: (id: string) => void) => {
-    let j = 0;
-    for await (const page of pages) {
-      for (const id of page) {
-        while (j < more.length && more[j] < id) next(more[j++]);
-        if (j < more.length && more[j] === id) j++;
-        prev(id);
-        next(id);
-      }
-    }
-    while (j < more.length) next(more[j++]);
-  };
-  let mr = maxRank(delta);
-  const counts = [[0, 0], [0, 0]];
-  await walk(vertexPages((r) => { if (r > mr) mr = r; }), extra[0], () => counts[0][0]++, () => counts[0][1]++);
-  await walk(edgePages(), extra[1], () => counts[1][0]++, () => counts[1][1]++);
-  const hp = new Sha256().update(utf8("og-dah-root/1\0"));
-  const hn = new Sha256().update(utf8("og-dah-root/1\0"));
-  const lists = [vertexPages, edgePages] as const;
-  for (let k = 0; k < 2; k++) {
-    hp.update(u32be(counts[k][0]));
-    hn.update(u32be(counts[k][1]));
-    await walk(lists[k](), extra[k], (id) => hp.update(fromHex(id)), (id) => hn.update(fromHex(id)));
-  }
-  return { prevRoot: hex(hp.digest()), nextRoot: hex(hn.digest()), maxRank: mr };
-}
-
-/**
- * `og-dah-acc/1`: an order-independent commitment to the same vertex and edge sets as `og-dah-root/1`,
- * which a store updates in O(|Δ|) per join instead of rehashing the graph. Each id is expanded to a
- * 3072-bit element (12 SHA-256 blocks) and multiplied into `acc` modulo the MuHash3072 prime; set union
- * multiplies in only the ids not already present, so the join stays associative, commutative and idempotent.
- */
-export const ACC_P = (1n << 3072n) - 1103717n;
-const ACC_TAG = utf8("og-dah-acc/1\0");
-const ACC_LEN = 384;
-
-export type DahAcc = { acc: string; vertices: number; edges: number; max_rank: number };
-
-export function emptyAcc(): DahAcc {
-  return { acc: "1", vertices: 0, edges: 0, max_rank: 0 };
-}
-
-export function accElement(kind: "v" | "e", idHex: string): bigint {
-  const id = fromHex(idHex);
-  const tag = utf8(kind);
-  let x = 0n;
-  for (let i = 0; i < 12; i++) {
-    const d = new Sha256().update(ACC_TAG).update(tag).update(id).update(u32be(i)).digest();
-    x = (x << 256n) | BigInt("0x" + hex(d));
-  }
-  return x % ACC_P;
-}
-
-/** Folds ids the accumulator does not hold yet into it; the caller guarantees they are new. */
-export function accAdd(a: DahAcc, vertices: readonly [string, number][], edges: readonly string[]): DahAcc {
-  if (!vertices.length && !edges.length) return a;
-  let acc = BigInt("0x" + a.acc);
-  let max_rank = a.max_rank;
-  for (const [vid, rank] of vertices) {
-    acc = (acc * accElement("v", vid)) % ACC_P;
-    if (rank > max_rank) max_rank = rank;
-  }
-  for (const eid of edges) acc = (acc * accElement("e", eid)) % ACC_P;
-  return { acc: acc.toString(16), vertices: a.vertices + vertices.length, edges: a.edges + edges.length, max_rank };
-}
-
-export function dahAcc(s: DahState): DahAcc {
-  return accAdd(emptyAcc(), Object.entries(s.vertices), [...new Set(s.edges)]);
-}
-
-/** `acc_root = SHA256("og-dah-acc/1\0" || u64 |V| || u64 |E| || u64 max_rank || acc as 384 bytes BE)`. */
-export async function accRoot(a: DahAcc): Promise<string> {
-  const acc = fromHex(a.acc.padStart(ACC_LEN * 2, "0"));
-  return hex(await sha256(concat(ACC_TAG, u64be(a.vertices), u64be(a.edges), u64be(a.max_rank), acc)));
-}
-
 export async function encodeOx(
   observerTag: number,
   prev: DahState,
@@ -407,20 +309,6 @@ export async function encodeOxRoots(
     maxRank: mr,
   };
 }
-
-export function verifyCriticReceipt(
-  receipt: CriticReceipt,
-  expectedOxHex: string,
-  allowedVkeys: readonly string[],
-): DahRefusal | null {
-  if (!HEX64.test(receipt.vkey) || !allowedVkeys.includes(receipt.vkey)) return "invalid_vkey";
-  if (!HEX64.test(receipt.proof_digest)) return "invalid_proof";
-  if (receipt.ox_hex.length !== OX_LEN * 2 || receipt.ox_hex !== expectedOxHex) return "root_mismatch";
-  const version = parseInt(receipt.ox_hex.slice(0, 8), 16);
-  if (version !== DAH_VERSION) return "bad_version";
-  return null;
-}
-
 const ZERO_HASH = "0".repeat(64);
 
 /**

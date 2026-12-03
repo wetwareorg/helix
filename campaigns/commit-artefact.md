@@ -48,8 +48,6 @@ A released artefact is not one claim. It is split by strand, because a campaign'
 | the exemplar paper | `cites` → `pmid:` | template | paper row, reader attestation, retraction gate |
 | a finding the paper states about the subject | `supports` → `cid` of the claim it backs | template | paper row, reader attestation |
 | a claim the night refuted | `refutes` → `cid` of the target | template | paper row, reader attestation (contract §3); never the trace, and never a database record |
-| the construct, once it is a token | a `dna:` page: `label`, `sequence-root`, `length` | template | chain rows at a finalized block |
-| each print of it | `printed` | template | the `Polymerized` log at its block |
 | how the lane would build it | `plan` (`tess1` root, machine, parts) | scratch | none |
 | the problem, the memo, the conjecture, the trace, the board cast | nothing | — | — |
 
@@ -62,18 +60,15 @@ The last row is the important one. A campaign generates far more text than helix
 2. build claims, template first             the table above
 3. attach attestations                      docs/pin-references.md §Attestations
 4. one RNA per artefact, <= 32 claims       contract §1, too_large
-5. POST /wiki/{id} -> 402 -> sign -> settle systems/serve-endpoint.md
-6. record the receipt under ~/campaigns     pace-frontier.md §Run state
+5. POST /msg -> challenge -> stamped append systems/serve-endpoint.md
+6. record the joined head under ~/campaigns     pace-frontier.md §Run state
 ```
 
-- One artefact is one RNA with one idempotency `key`, so a retried post returns the stored receipt rather than a second copy (`replay`).
 - An artefact that spans pages is several RNAs, in subject order, each with its own key. A later one may fail; the earlier ones stay sealed, because nothing is transactional across pages.
-- `stale_parent` is normal under a swarm: lanes edit the same page in the same turn. Re-read the page, drop claims that are now `duplicate`, and post again. A lane never serialises another lane by holding a lock.
 
 ## Evidence, not self-report
 
 - A `popper` verdict is a reason to make a claim, never the pin for one. A trace is the campaign's own file; a pin must be re-readable at an authority listed in `docs/pin-references.md` (`C7`).
-- A plan is a proposal, so it stays scratch until a print reads the sequence back (contract §0). A campaign cannot promote its own plan: a `printed` claim comes from the chain, and the read-back loop decides whether the print agrees with the plan.
 - A refuted artefact is still worth transcribing when a paper states the refutation (the refutation path above), because a counted `refutes` claim at `fulltext-claim-checked` or above makes its target render as refuted (contract §4), and that is half the pace metric. A record that merely disagrees is not a refutation here: `supports` and `refutes` take a paper pin, so a contradicting authority value is a new template claim of its own predicate, which the page renders as the current one.
 
 ## Indications
@@ -91,7 +86,6 @@ The last row is the important one. A campaign generates far more text than helix
 
 - An artefact rendered as a fact while its `popper` verdict was refuted or inconclusive.
 - A claim whose pin resolves to a file under `~/campaigns`.
-- Two receipts for one artefact and one idempotency key.
 - A `plan` claim rendered outside Hypotheses.
 
 ## Licence

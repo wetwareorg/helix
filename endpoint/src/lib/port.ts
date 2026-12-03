@@ -1,0 +1,65 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { concatBytes } from "@noble/hashes/utils.js";
+import { hex, unhex, utf8 } from "./bytes";
+import { HASH, u32 } from "./git";
+
+export type PortEdge = { src: string; dst: string; out: string; iface: string; combine: 0 | 1 | 2 | 3 };
+const tag = utf8("port1\0");
+const digest = (bytes: Uint8Array) => hex(sha256(bytes));
+
+export function isPortEdge(x: unknown): x is PortEdge {
+  if (!x || typeof x !== "object") return false;
+  const e = x as Record<string, unknown>;
+  return Object.keys(e).length === 5 && ["src", "dst", "out", "iface"].every(k =>
+    Object.hasOwn(e, k) && typeof e[k] === "string" && HASH.test(e[k])) &&
+    Object.hasOwn(e, "combine") && [0, 1, 2, 3].some(n => n === e.combine);
+}
+
+export function encodePort(e: PortEdge): Uint8Array {
+  if (!isPortEdge(e)) throw new TypeError("bad_edge");
+  return concatBytes(unhex(e.src), unhex(e.dst), unhex(e.out), unhex(e.iface), Uint8Array.of(e.combine));
+}
+
+export function portId(e: PortEdge): string {
+  return digest(concatBytes(tag, encodePort(e)));
+}
+
+function dst(e: Omit<PortEdge, "dst">): string {
+  return digest(concatBytes(tag, unhex(e.src), unhex(e.iface), Uint8Array.of(e.combine), unhex(e.out)));
+}
+
+export function joinCut(edges: PortEdge[], levels: ReadonlyMap<string, Uint8Array>,
+  pins: ReadonlyMap<string, Uint8Array>): { head: string; levels: Uint8Array } {
+  if (!edges.length) throw new Error("no_head");
+  const unique = new Map(edges.map(edge => [portId(edge), edge]));
+  const order = [...unique.keys()].sort();
+  const { iface, combine } = unique.get(order[0])!;
+  if (edges.some(e => e.combine !== combine)) throw new Error("combine_conflict");
+  if (edges.some(e => e.iface !== iface)) throw new Error("root_mismatch");
+  const pin = pins.get(iface);
+  if (!pin) throw new Error("unpinned");
+  if (digest(pin) !== iface) throw new Error("root_mismatch");
+  const rows = order.map(id => {
+    const row = levels.get(id);
+    const edge = unique.get(id)!;
+    if (!row || digest(row) !== edge.out) throw new Error("mismatch");
+    if (dst(edge) !== edge.dst) throw new Error("bad_head");
+    return row;
+  });
+  let joined: Uint8Array;
+  if (combine === 0 || combine === 1) {
+    if (rows.length > 1) throw new Error("no_head");
+    joined = rows[0];
+  } else if (combine === 2) {
+    joined = concatBytes(...rows);
+  } else {
+    joined = rows[0].slice();
+    for (const row of rows) {
+      if (row.length !== joined.length) throw new Error("mismatch");
+      for (let i = 0; i < row.length; i++) joined[i] = Math.max(joined[i], row[i]);
+    }
+  }
+  const head = digest(concatBytes(utf8("port1-join\0"), Uint8Array.of(combine),
+    u32(order.length), ...order.map(unhex), sha256(joined)));
+  return { head, levels: joined };
+}

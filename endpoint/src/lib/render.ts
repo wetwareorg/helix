@@ -38,30 +38,37 @@ export type Sections = {
 
 /**
  * contract §4: a refutation is counted unless a counted refutation with equal or higher
- * read targets it. A claim can only target earlier claims, so one pass from the last
- * claim to the first decides this.
+ * read targets it. Visit dependants before their targets regardless of join order.
  */
 export async function classify(claims: Claim[]): Promise<Sections> {
   const cids = await Promise.all(claims.map(cid));
-  const index = new Map<string, number>();
+  const index = new Map<string, number[]>();
   cids.forEach((c, i) => {
-    if (!index.has(c)) index.set(c, i);
+    const entries = index.get(c);
+    if (entries) entries.push(i);
+    else index.set(c, [i]);
   });
 
   const live = claims.map((c) => c.strand === "template");
   const refuted = new Set<number>();
   const disputed = new Set<number>();
-  for (let i = claims.length - 1; i >= 0; i--) {
+  const targets = claims.map(c => "cid" in c.object ? index.get(c.object.cid) ?? [] : []);
+  const incoming = claims.map(() => 0);
+  for (const refs of targets) for (const target of refs) incoming[target]++;
+  const ready = incoming.flatMap((n, i) => n === 0 ? [i] : []);
+  while (ready.length) {
+    const i = ready.pop()!;
+    for (const target of targets[i]) if (--incoming[target] === 0) ready.push(target);
     const c = claims[i];
     if (c.predicate !== "refutes" || !live[i]) continue;
-    const target = index.get(("cid" in c.object ? c.object.cid : "") as string);
-    if (target === undefined) continue;
-    if (claims[target].predicate === "refutes") {
-      if (readRank(c.read) < readRank(claims[target].read)) continue;
-      live[target] = false;
+    for (const target of targets[i]) {
+      if (claims[target].predicate === "refutes") {
+        if (readRank(c.read) < readRank(claims[target].read)) continue;
+        live[target] = false;
+      }
+      if (readRank(c.read) >= CHECKED) refuted.add(target);
+      else disputed.add(target);
     }
-    if (readRank(c.read) >= CHECKED) refuted.add(target);
-    else disputed.add(target);
   }
   for (const i of refuted) disputed.delete(i);
   // serve-endpoint §Rendering: counted := template, and not the target of a counted refutes claim.

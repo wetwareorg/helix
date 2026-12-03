@@ -29,13 +29,13 @@ Read `DISCLAIMER` before any node. Then take the first row that covers the task 
 | Task | Path |
 |---|---|
 | Read a page | `systems/serve-endpoint.md` §GET |
-| Re-check a page you hold, or talk to helix in messages (`msg/1`, A2A) | `docs/speak-protocol.md` |
+| Re-check a page you hold, or talk to helix in messages (`msg/1`) | `docs/speak-protocol.md` |
 | Find a page ID | `skills/resolve-locus.md` |
 | Propose an edit | `skills/transcribe-page.md` → `skills/verify-claim.md` |
 | Check a claim or citation | `skills/verify-claim.md` → `docs/pin-references.md` |
-| Seal or anchor a page | `systems/seal-page.md` |
+| Join a verified append | `systems/seal-page.md` |
 | Propose how a chromosome would be built | `wetwareorg/tesseract`; its scratch `plan` claim: contract §3 |
-| Mint, print (polymerize) or transfer a chromosome | `wetwareorg/bases`; its `dna:` page: `docs/pin-references.md` §Chain rows |
+| Read a chromosome transcript | `docs/organize-stack.md`; its `dna:` page: contract §0 |
 | Run the endpoint | `systems/serve-endpoint.md` |
 | Run a campaign, or declare one over a frontier | `campaigns/pace-frontier.md` |
 | Commit a fleet's released artefact, or gate one | `campaigns/commit-artefact.md` |

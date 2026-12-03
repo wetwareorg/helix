@@ -2,6 +2,7 @@
 //! Byte contract: wetwareorg/catalog `systems/dah-2.md` (`%og-dah/1`).
 #![no_std]
 extern crate alloc;
+pub mod git;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
