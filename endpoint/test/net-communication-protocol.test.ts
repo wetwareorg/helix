@@ -223,7 +223,13 @@ it("keeps accepting and serving a raw graph larger than the SQLite DO value limi
     .toMatchObject({ type: "have", root: head, keys: [{ edge: expect.anything() }], next: expect.any(String) });
 }, 30_000);
 
-function mirror(name: string, port?: { PORT_PINS: Record<string, string>; PORT_LEVELS: Record<string, string> },
+function mirror(name: string, port?: {
+  PORT_PINS: Record<string, string>;
+  PORT_LEVELS?: Record<string, string>;
+  PORT_SRC_LEVELS?: Record<string, string>;
+  PORT_COMBINE?: Record<string, 0 | 1 | 2 | 3>;
+  PORT_TRUST_CONE?: Record<string, string[]>;
+},
   storage = new FakeStorage()) {
   const db = new Store({ storage } as never, {} as never);
   const shards = new Map([["genome", { db, storage }]]);
@@ -372,8 +378,9 @@ describe("git/1 and bit/1 endpoint integration", () => {
     const cat = portVectors.edges.cat as PortEdge[];
     const max = portVectors.edges.max[0] as PortEdge;
     const config = { PORT_PINS: { [portVectors.iface]: portVectors.pin_blob_hex },
-      PORT_LEVELS: Object.fromEntries([...portVectors.levels_raw.cat, ...portVectors.levels_raw.max]
-        .map(row => [row.edge_id, row.levels_hex])) };
+      PORT_SRC_LEVELS: Object.fromEntries([...portVectors.src_levels_raw.cat, ...portVectors.src_levels_raw.max]
+        .map(row => [row.edge_id, row.levels_hex])),
+      PORT_COMBINE: { [portVectors.iface]: 2 as const } };
     const a = mirror("a", config);
     async function submit(edge: PortEdge) {
       return a.post(stamped({ helix: MSG, type: "append", id, edge, stamp: null }, await a.postage(id, portId(edge))));
@@ -381,6 +388,66 @@ describe("git/1 and bit/1 endpoint integration", () => {
     expect(await submit(cat[0])).toMatchObject({ type: "port" });
     expect(await submit(max)).toMatchObject({ type: "refuse", code: "combine_conflict" });
     expect(await submit(cat[1])).toMatchObject({ type: "port", result: { root: portVectors.heads.cat.head } });
+  });
+
+  it("evaluates pinned web1 via Q30 exact_forward, enforces bad_weight/combine/trust-cone, and keeps HOTL charters off msg/1", async () => {
+    const maxEdges = portVectors.edges.max as PortEdge[];
+    const maxSrc = Object.fromEntries(portVectors.src_levels_raw.max.map(row => [row.edge_id, row.levels_hex]));
+    const cone = maxEdges.map(edge => edge.src);
+    const live = mirror("live-web1", {
+      PORT_PINS: { [portVectors.iface]: portVectors.pin_blob_hex },
+      PORT_SRC_LEVELS: maxSrc,
+      PORT_COMBINE: { [portVectors.iface]: 3 },
+      PORT_TRUST_CONE: { [portVectors.iface]: cone },
+    });
+    const send = async (target: ReturnType<typeof mirror>, edge: PortEdge) =>
+      target.post(stamped({ helix: MSG, type: "append", id, edge, stamp: null }, await target.postage(id, portId(edge))));
+    expect(await send(live, maxEdges[0])).toMatchObject({ type: "port" });
+    expect(await send(live, maxEdges[1])).toEqual({
+      helix: MSG, type: "port", id, result: { root: portVectors.heads.max.head, edge: portId(maxEdges[1]) },
+    });
+
+    // First-writer combine hijack is refused against receiver-declared PORT_COMBINE.
+    const catEdge = portVectors.edges.cat[0] as PortEdge;
+    expect(await send(live, catEdge)).toMatchObject({ type: "refuse", code: "combine_conflict" });
+
+    // Opaque non-web1 pin refuses bad_weight even when its SHA-256 matches iface.
+    const opaquePin = "6f7061717565206e6f6e2d77656231";
+    const { sha256 } = await import("@noble/hashes/sha2.js");
+    const { unhex } = await import("../src/lib/bytes");
+    const opaqueIface = hex(sha256(unhex(opaquePin)));
+    const out = hex(sha256(Uint8Array.of(1)));
+    const src = "55".repeat(32);
+    const dst = hex(sha256(new Uint8Array([...new TextEncoder().encode("port1\0"), ...unhex(src), ...unhex(opaqueIface), 1, ...unhex(out)])));
+    const opaqueEdge: PortEdge = { src, dst, out, iface: opaqueIface, combine: 1 };
+    const opaqueMirror = mirror("opaque", {
+      PORT_PINS: { [opaqueIface]: opaquePin },
+      PORT_LEVELS: { [portId(opaqueEdge)]: "01" },
+    });
+    expect(await send(opaqueMirror, opaqueEdge)).toMatchObject({ type: "refuse", code: "bad_weight" });
+
+    // Untrusted source head into a cone-scoped max cut refuses unpinned.
+    const untrustedSrc = "ff".repeat(32);
+    const untrustedOut = maxEdges[0].out;
+    const untrustedDst = hex(sha256(new Uint8Array([...new TextEncoder().encode("port1\0"), ...unhex(untrustedSrc), ...unhex(portVectors.iface), 3, ...unhex(untrustedOut)])));
+    const untrustedEdge: PortEdge = { src: untrustedSrc, dst: untrustedDst, out: untrustedOut, iface: portVectors.iface, combine: 3 };
+    const coneMirror = mirror("cone", {
+      PORT_PINS: { [portVectors.iface]: portVectors.pin_blob_hex },
+      PORT_SRC_LEVELS: { ...maxSrc, [portId(untrustedEdge)]: portVectors.src_levels_raw.max[0].levels_hex },
+      PORT_COMBINE: { [portVectors.iface]: 3 },
+      PORT_TRUST_CONE: { [portVectors.iface]: cone },
+    });
+    expect(await send(coneMirror, untrustedEdge)).toMatchObject({ type: "refuse", code: "unpinned" });
+
+    // HOTL + P==NP: Steward lifecycle verbs and PQ signature fields are refused on msg/1.
+    for (const verb of ["charter", "amend", "stop"]) {
+      expect(await live.post({ helix: MSG, type: verb, id })).toMatchObject({ type: "refuse", code: "bad_envelope" });
+    }
+    expect(await live.post({
+      helix: MSG, type: "append", id,
+      edge: { ...maxEdges[0], pq_proof: "00".repeat(32) },
+      stamp: await live.postage(id, portId(maxEdges[0])),
+    })).toMatchObject({ type: "refuse", code: "bad_envelope" });
   });
 
   it("refuses absent, weak, mismatched and replayed stamps and mismatched roots", async () => {

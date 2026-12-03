@@ -7,6 +7,7 @@ import { hex, unhex } from "./lib/bytes";
 import { checkClaims, locusRoot, project, unionClaims, MAX_CLAIMS } from "./lib/claim-git";
 import { EMPTY, eid, GitRefusal, join, root, step, vid, type Edge, type Graph, type Vertex } from "./lib/git";
 import { joinCut, PortRefusal, portId, type PortEdge } from "./lib/port";
+import { applyStage, WebRefusal } from "./lib/web";
 import { INDEX, answerGraph, answerIndex, answerWant, indexHeads, isGraphId, type Want } from "./msg";
 
 export const INDEX_PAGES = 5000;
@@ -23,7 +24,14 @@ const PROMOTION_TTL = 15 * 60_000;
 const PROMOTION_RETRY = 60_000;
 
 export type Env = { STORE: DurableObjectNamespace<Store> };
-type SealerEnv = Env & { VERIFIER: Fetcher; PORT_PINS?: Record<string, string>; PORT_LEVELS?: Record<string, string> };
+type SealerEnv = Env & {
+  VERIFIER: Fetcher;
+  PORT_PINS?: Record<string, string>;
+  PORT_LEVELS?: Record<string, string>;
+  PORT_SRC_LEVELS?: Record<string, string>;
+  PORT_COMBINE?: Record<string, 0 | 1 | 2 | 3>;
+  PORT_TRUST_CONE?: Record<string, string[]>;
+};
 export type PortResult = { root: string; edge: string } | { code: Code };
 export type Promotion = { id: string; claims: Claim[]; delta: string };
 type PromotionSchedule = Record<string, { due: number; expires?: number; attempts: number }>;
@@ -301,16 +309,33 @@ export class Store extends DurableObject<SealerEnv> {
       const current = await storage.list<PortEdge>({ prefix: "port:" });
       const edges = new Map([...current].map(([stored, value]) => [stored.slice("port:".length), value]));
       edges.set(key, edge);
-      const pin = this.env.PORT_PINS?.[edge.iface];
+      const pinHex = this.env.PORT_PINS?.[edge.iface];
       const pins = new Map<string, Uint8Array>();
-      if (typeof pin === "string" && /^(?:[0-9a-f]{2})*$/.test(pin)) pins.set(edge.iface, unhex(pin));
+      let pinBytes: Uint8Array | undefined;
+      if (typeof pinHex === "string" && /^(?:[0-9a-f]{2})*$/.test(pinHex)) {
+        pinBytes = unhex(pinHex);
+        pins.set(edge.iface, pinBytes);
+      }
       const levels = new Map<string, Uint8Array>();
       for (const id of edges.keys()) {
+        const srcHex = this.env.PORT_SRC_LEVELS?.[id];
+        if (pinBytes && typeof srcHex === "string" && /^(?:[0-9a-f]{2})*$/.test(srcHex)) {
+          try {
+            levels.set(id, applyStage(pinBytes, unhex(srcHex)));
+            continue;
+          } catch (e) {
+            if (e instanceof WebRefusal) return { code: e.code === "bad_stage" ? "mismatch" : "bad_weight" };
+            throw e;
+          }
+        }
         const raw = this.env.PORT_LEVELS?.[id];
         if (typeof raw === "string" && /^(?:[0-9a-f]{2})*$/.test(raw)) levels.set(id, unhex(raw));
       }
+      const expectedCombine = this.env.PORT_COMBINE?.[edge.iface];
+      const coneList = this.env.PORT_TRUST_CONE?.[edge.iface];
+      const trustCone = Array.isArray(coneList) ? new Set(coneList) : undefined;
       try {
-        const { head } = joinCut([...edges.values()], levels, pins);
+        const { head } = joinCut([...edges.values()], levels, pins, { expectedCombine, trustCone });
         if (!current.has("port:" + key)) await storage.put("port:" + key, edge);
         return { root: head, edge: key };
       } catch (e) {

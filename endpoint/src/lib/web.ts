@@ -1,0 +1,231 @@
+// Minimal zero-dependency canonical `web1` parser and Q30 `exact_forward` evaluator.
+// Byte-identical to `wetwareorg/web` `ref/web.py` (§2–§3) and `catalog/vectors/ref/web1.py`.
+
+const MAX_BYTES = 64 * 1024;
+const ACT_SINE = 1;
+const DTYPE_F16 = 1;
+const LEVELS = 256;
+const EXACT_Q = 30n;
+const WEIGHT_Q = 24n;
+const SINE_BITS = 16n;
+const PI = 314159265358979323846264338327950288419716939937510582097494459n;
+const PI_SCALE = 10n ** 62n;
+const TURN = ((1n << 98n) * PI_SCALE + PI) / (2n * PI);
+const MASK64 = (1n << 64n) - 1n;
+const MASK32 = 0xffffffffn;
+const MASK_WQ = (1n << WEIGHT_Q) - 1n;
+const HALF_WQ = 1n << (WEIGHT_Q - 1n);
+
+export class WebRefusal extends Error {
+  constructor(readonly code: string, detail = "") {
+    super(detail ? `${code}: ${detail}` : code);
+  }
+}
+
+export type UnpackedWeb1 = {
+  grid: number[];
+  dOut: number;
+  hidden: number;
+  omega0: number;
+  w1: bigint[][];
+  b1: bigint[];
+  w2: bigint[][];
+  b2: bigint[];
+  w3: bigint[][];
+  b3: bigint[];
+};
+
+function readU16LE(blob: Uint8Array, offset: number): number {
+  return blob[offset] | (blob[offset + 1] << 8);
+}
+
+function f16BitsToQ24(bits: number): bigint {
+  const sign = (bits >> 15) & 1;
+  const exp = (bits >> 10) & 0x1f;
+  const frac = bits & 0x3ff;
+  if (exp === 0x1f) throw new WebRefusal("bad_weight", "NaN or infinity");
+  let val: bigint;
+  if (exp === 0) {
+    if (frac === 0) {
+      if (sign) throw new WebRefusal("bad_weight", "negative zero");
+      return 0n;
+    }
+    val = BigInt(frac);
+  } else {
+    val = BigInt(1024 + frac) << BigInt(exp - 1);
+  }
+  return sign ? -val : val;
+}
+
+export function unpackWeb1(blob: Uint8Array): UnpackedWeb1 {
+  if (blob.length > MAX_BYTES) throw new WebRefusal("too_large", `${blob.length} bytes`);
+  if (blob.length < 8) throw new WebRefusal("truncated");
+  if (blob[0] !== 0x77 || blob[1] !== 0x65 || blob[2] !== 0x62 || blob[3] !== 0x31) {
+    throw new WebRefusal("bad_magic");
+  }
+  const act = blob[4];
+  const omega0 = readU16LE(blob, 5);
+  const dIn = blob[7];
+  if (act !== ACT_SINE || omega0 < 1 || omega0 > 255 || (dIn !== 1 && dIn !== 2 && dIn !== 3)) {
+    throw new WebRefusal("bad_header", "activation, omega0, or rank");
+  }
+  const headerLen = 12 + 2 * dIn;
+  if (blob.length < headerLen) throw new WebRefusal("truncated");
+  const grid: number[] = [];
+  for (let i = 0; i < dIn; i++) grid.push(readU16LE(blob, 8 + 2 * i));
+  const dOut = blob[8 + 2 * dIn];
+  const hidden = readU16LE(blob, 9 + 2 * dIn);
+  const dtype = blob[11 + 2 * dIn];
+  if (Math.min(...grid) < 2 || (dOut !== 1 && dOut !== 3) || hidden < 1 || hidden > 256 || dtype !== DTYPE_F16) {
+    throw new WebRefusal("bad_header", "grid, channels, width, or dtype");
+  }
+  let pos = headerLen;
+  const readVec = (len: number): bigint[] => {
+    const end = pos + 2 * len;
+    if (end > blob.length) throw new WebRefusal("truncated");
+    const out: bigint[] = new Array(len);
+    for (let i = 0; i < len; i++) out[i] = f16BitsToQ24(readU16LE(blob, pos + 2 * i));
+    pos = end;
+    return out;
+  };
+  const readMat = (rows: number, cols: number): bigint[][] => {
+    const flat = readVec(rows * cols);
+    const out: bigint[][] = new Array(rows);
+    for (let r = 0; r < rows; r++) out[r] = flat.slice(r * cols, (r + 1) * cols);
+    return out;
+  };
+  const w1 = readMat(dIn, hidden);
+  const b1 = readVec(hidden);
+  const w2 = readMat(hidden, hidden);
+  const b2 = readVec(hidden);
+  const w3 = readMat(hidden, dOut);
+  const b3 = readVec(dOut);
+  if (pos !== blob.length) throw new WebRefusal("trailing_bytes");
+  return { grid, dOut, hidden, omega0, w1, b1, w2, b2, w3, b3 };
+}
+
+function rdiv(a: bigint, b: bigint): bigint {
+  // Floor division matching Python divmod(a, b) with b > 0, then round half to even.
+  let q = a / b;
+  let r = a % b;
+  if (r < 0n) {
+    r += b;
+    q -= 1n;
+  }
+  const twice = 2n * r;
+  if (twice > b || (twice === b && (q & 1n) !== 0n)) q += 1n;
+  return q;
+}
+
+let cachedSineTable: bigint[] | null = null;
+function sineTable(): bigint[] {
+  if (cachedSineTable) return cachedSineTable;
+  const n = Number(1n << SINE_BITS);
+  const p = 200n;
+  const quarter: bigint[] = new Array(n / 4 + 1);
+  for (let k = 0; k <= n / 4; k++) {
+    const x = (2n * PI * BigInt(k) << p) / (PI_SCALE << SINE_BITS);
+    let s = 0n;
+    let term = x;
+    let j = 1n;
+    while (term !== 0n) {
+      s += term;
+      const denom = ((j + 1n) * (j + 2n)) << (2n * p);
+      // Python floor division on negative numerators
+      const num = -term * x * x;
+      let next = num / denom;
+      if (num % denom !== 0n && num < 0n) next -= 1n;
+      term = next;
+      j += 2n;
+    }
+    quarter[k] = (s + (1n << (p - EXACT_Q - 1n))) >> (p - EXACT_Q);
+  }
+  const out: bigint[] = new Array(n + 1);
+  for (let k = 0; k <= n; k++) {
+    const m = k % n;
+    if (m <= n / 4) out[k] = quarter[m];
+    else if (m <= n / 2) out[k] = quarter[n / 2 - m];
+    else if (m <= (3 * n) / 4) out[k] = -quarter[m - n / 2];
+    else out[k] = -quarter[n - m];
+  }
+  cachedSineTable = out;
+  return out;
+}
+
+let cachedAxis256: bigint[] | null = null;
+function exactAxis256(): bigint[] {
+  if (cachedAxis256) return cachedAxis256;
+  const out: bigint[] = new Array(LEVELS);
+  const denom = BigInt(LEVELS - 1);
+  for (let i = 0; i < LEVELS; i++) {
+    out[i] = rdiv((2n * BigInt(i) - denom) << EXACT_Q, denom);
+  }
+  cachedAxis256 = out;
+  return out;
+}
+
+function exactSinScalar(z: bigint): bigint {
+  const a = z < 0n ? -z : z;
+  let ph = ((a * TURN) >> 64n) & MASK64;
+  if (z < 0n) ph = (-ph) & MASK64;
+  const idx = Number(ph >> (64n - SINE_BITS));
+  const frac = (ph >> (32n - SINE_BITS)) & MASK32;
+  const t = sineTable();
+  return t[idx] + (((t[idx + 1] - t[idx]) * frac) >> 32n);
+}
+
+function exactMatmulVec(h: bigint[], w: bigint[][]): bigint[] {
+  const cols = w[0].length;
+  const out: bigint[] = new Array(cols);
+  for (let c = 0; c < cols; c++) {
+    let hi = 0n;
+    let lo = 0n;
+    for (let r = 0; r < h.length; r++) {
+      const hv = h[r];
+      const wv = w[r][c];
+      hi += hv * (wv >> WEIGHT_Q);
+      lo += hv * (wv & MASK_WQ);
+    }
+    out[c] = hi + ((lo + HALF_WQ) >> WEIGHT_Q);
+  }
+  return out;
+}
+
+function exactLevelScalar(y: bigint): number {
+  const n = (y + (1n << EXACT_Q)) * 255n;
+  const q = n >> (EXACT_Q + 1n);
+  const r = n & ((1n << (EXACT_Q + 1n)) - 1n);
+  const half = 1n << EXACT_Q;
+  let v = q + (r > half || (r === half && (q & 1n) === 1n) ? 1n : 0n);
+  if (v < 0n) v = 0n;
+  if (v > 255n) v = 255n;
+  return Number(v);
+}
+
+export function applyStage(pinBlob: Uint8Array, srcLevels: Uint8Array): Uint8Array {
+  const w = unpackWeb1(pinBlob);
+  const dIn = w.grid.length;
+  if (!w.grid.every(g => g === LEVELS)) throw new WebRefusal("bad_stage", "stage grid must be 256 per channel");
+  if (!srcLevels.length || srcLevels.length % dIn !== 0) {
+    throw new WebRefusal("bad_stage", "source levels length must be divisible by input channels");
+  }
+  const axis = exactAxis256();
+  const shift = EXACT_Q - WEIGHT_Q;
+  const omega0 = BigInt(w.omega0);
+  const b1s = w.b1.map(v => v << shift);
+  const b2s = w.b2.map(v => v << shift);
+  const b3s = w.b3.map(v => v << shift);
+  const out = new Uint8Array((srcLevels.length / dIn) * w.dOut);
+  let pos = 0;
+  for (let i = 0; i < srcLevels.length; i += dIn) {
+    const x: bigint[] = new Array(dIn);
+    for (let k = 0; k < dIn; k++) x[k] = axis[srcLevels[i + k]];
+    const z1 = exactMatmulVec(x, w.w1);
+    const h1 = z1.map((v, j) => exactSinScalar(omega0 * (v + b1s[j])));
+    const z2 = exactMatmulVec(h1, w.w2);
+    const h2 = z2.map((v, j) => exactSinScalar(v + b2s[j]));
+    const y = exactMatmulVec(h2, w.w3);
+    for (let j = 0; j < b3s.length; j++) out[pos++] = exactLevelScalar(y[j] + b3s[j]);
+  }
+  return out;
+}

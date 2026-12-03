@@ -2,9 +2,10 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes } from "@noble/hashes/utils.js";
 import { hex, unhex, utf8 } from "./bytes";
 import { HASH, u32 } from "./git";
+import { applyStage, unpackWeb1, WebRefusal } from "./web";
 
 export type PortEdge = { src: string; dst: string; out: string; iface: string; combine: 0 | 1 | 2 | 3 };
-export type PortCode = "unpinned" | "root_mismatch" | "combine_conflict" | "no_head" | "mismatch" | "bad_head";
+export type PortCode = "unpinned" | "root_mismatch" | "combine_conflict" | "no_head" | "mismatch" | "bad_head" | "bad_weight";
 export class PortRefusal extends Error {
   constructor(readonly code: PortCode) { super(code); }
 }
@@ -32,17 +33,37 @@ function dst(e: Omit<PortEdge, "dst">): string {
   return digest(concatBytes(tag, unhex(e.src), unhex(e.iface), Uint8Array.of(e.combine), unhex(e.out)));
 }
 
-export function joinCut(edges: PortEdge[], levels: ReadonlyMap<string, Uint8Array>,
-  pins: ReadonlyMap<string, Uint8Array>): { head: string; levels: Uint8Array } {
-  if (!edges.length) throw new PortRefusal("no_head");
-  const unique = new Map(edges.map(edge => [portId(edge), edge]));
-  const order = [...unique.keys()].sort();
-  const { iface, combine } = unique.get(order[0])!;
-  if (edges.some(e => e.combine !== combine)) throw new PortRefusal("combine_conflict");
-  if (edges.some(e => e.iface !== iface)) throw new PortRefusal("root_mismatch");
+export function verifyPin(iface: string, pins: ReadonlyMap<string, Uint8Array>): Uint8Array {
   const pin = pins.get(iface);
   if (!pin) throw new PortRefusal("unpinned");
   if (digest(pin) !== iface) throw new PortRefusal("root_mismatch");
+  try {
+    unpackWeb1(pin);
+  } catch (e) {
+    if (e instanceof WebRefusal) throw new PortRefusal("bad_weight");
+    throw e;
+  }
+  return pin;
+}
+
+export type JoinOptions = {
+  expectedCombine?: 0 | 1 | 2 | 3;
+  trustCone?: ReadonlySet<string>;
+};
+
+export function joinCut(edges: PortEdge[], levels: ReadonlyMap<string, Uint8Array>,
+  pins: ReadonlyMap<string, Uint8Array>, options: JoinOptions = {}): { head: string; levels: Uint8Array } {
+  if (!edges.length) throw new PortRefusal("no_head");
+  const unique = new Map(edges.map(edge => [portId(edge), edge]));
+  const order = [...unique.keys()].sort();
+  const first = unique.get(order[0])!;
+  const combine = options.expectedCombine ?? first.combine;
+  if (edges.some(e => e.combine !== combine)) throw new PortRefusal("combine_conflict");
+  if (edges.some(e => e.iface !== first.iface)) throw new PortRefusal("root_mismatch");
+  verifyPin(first.iface, pins);
+  if (options.trustCone && edges.some(e => !options.trustCone!.has(e.src))) {
+    throw new PortRefusal("unpinned");
+  }
   const rows = order.map(id => {
     const row = levels.get(id);
     const edge = unique.get(id)!;
@@ -66,4 +87,23 @@ export function joinCut(edges: PortEdge[], levels: ReadonlyMap<string, Uint8Arra
   const head = digest(concatBytes(utf8("port1-join\0"), Uint8Array.of(combine),
     u32(order.length), ...order.map(unhex), sha256(joined)));
   return { head, levels: joined };
+}
+
+export function replayCut(edges: PortEdge[], srcLevels: ReadonlyMap<string, Uint8Array>,
+  pins: ReadonlyMap<string, Uint8Array>, options: JoinOptions = {}): { head: string; levels: Uint8Array } {
+  if (!edges.length) throw new PortRefusal("no_head");
+  const pin = verifyPin(edges[0].iface, pins);
+  const replayed = new Map<string, Uint8Array>();
+  for (const edge of edges) {
+    const id = portId(edge);
+    const src = srcLevels.get(id);
+    if (!src) throw new PortRefusal("mismatch");
+    try {
+      replayed.set(id, applyStage(pin, src));
+    } catch (e) {
+      if (e instanceof WebRefusal) throw new PortRefusal("mismatch");
+      throw e;
+    }
+  }
+  return joinCut(edges, replayed, pins, options);
 }
