@@ -6,7 +6,7 @@ import { sha256hex } from "./lib/crypto";
 import { root } from "./lib/git";
 import { isId, type Code } from "./lib/model";
 import { RENDERER, render } from "./lib/render";
-import { store, type Env as StoreEnv, type JoinResult } from "./store";
+import { challengeStore, store, type Env as StoreEnv, type JoinResult } from "./store";
 import { MSG, parseMsg, refuse, speak, type Append, type Reply } from "./msg";
 import msgRequestSchema from "./msg-request.schema.json";
 import msgReplySchema from "./msg-reply.schema.json";
@@ -24,7 +24,7 @@ export default {
     if (path === "/msg" || path === "/.well-known/agent-card.json") {
       if (request.method === "GET") return Response.json(msgInterface(url));
       if (request.method !== "POST" || path !== "/msg") return error("bad_envelope", null, 405);
-      return speak(request, { want: message => db.want(message), issue: id => db.issue(id),
+      return speak(request, { want: message => db.want(message), issue: id => challengeStore(env, id).issue(id),
         append: message => append(message, env, ctx) });
     }
     if (path === "/msg/schema/request" || path === "/msg/schema/reply") {
@@ -70,7 +70,7 @@ export default {
 
 async function append(message: Append, env: Env, ctx: ExecutionContext): Promise<Reply> {
   const { id, claims, stamp, delta } = message;
-  const code = await store(env).admit(id, claims, stamp);
+  const code = await challengeStore(env, id).admit(id, claims, stamp);
   if (code) return refuse(id, code);
   const prior = await store(env).locus(id);
   const invalid = await checkClaims(id, claims, prior?.claims ?? []);

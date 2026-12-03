@@ -45,6 +45,9 @@ Request a challenge for the page. The stamp scope is `append:<lowercase page ID>
 and its payload is BLAKE3-256 of RFC 8785 canonical JSON
 `["helix-append/1", id, claims]`. Mint the first counter whose work meets the
 challenge's minimum. Challenges expire and are consumed once after valid work.
+Issuance is anonymous and has no shared quota. Each page scope keeps at most
+1,024 outstanding challenges for 60 seconds, evicting the oldest on overflow.
+Hashcash limits append admission; any per-client throttling is a deployment-time edge policy.
 The optional `delta` binds the full graph projection of the request, not a
 required parent head. A joined reply returns the actual missing delta root and
 a 108-byte step. Template submissions are `pending` until their claims are visible

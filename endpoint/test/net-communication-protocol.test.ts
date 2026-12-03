@@ -8,7 +8,7 @@ import { URL as NodeURL } from "node:url";
 import endpoint from "../src/endpoint";
 import sealer from "../src/sealer";
 import verifier from "../src/verifier";
-import { Store } from "../src/store";
+import { challengeStore, scopeOf, Store } from "../src/store";
 import { appendPayload, project } from "../src/lib/claim-git";
 import { EMPTY, eid, root, step, vid } from "../src/lib/git";
 import { mint } from "../src/lib/bit";
@@ -66,7 +66,11 @@ const scratch = (lit: string): Claim => ({ subject: id, predicate: "length", obj
 function mirror(name: string) {
   const storage = new FakeStorage();
   const db = new Store({ storage } as never, {} as never);
-  const storeEnv = { STORE: { idFromName: () => "genome", get: () => db } };
+  const shards = new Map([["genome", db]]);
+  const storeEnv = { STORE: { idFromName: (name: string) => name, get: (name: string) => {
+    if (!shards.has(name)) shards.set(name, new Store({ storage: new FakeStorage() } as never, {} as never));
+    return shards.get(name)!;
+  } } };
   const env = { ...storeEnv,
     SEALER: { fetch: (url: string, init: RequestInit) => sealer.fetch(new Request(url, init), storeEnv as never) },
     VERIFIER: { fetch: (url: string, init: RequestInit) => verifier.fetch(new Request(url, init), storeEnv as never) },
@@ -88,7 +92,7 @@ function mirror(name: string) {
     const message: Append = { helix: MSG, type: "append", id, claims, stamp: null, ...(delta && { delta }) };
     return post(stamped(message, await stamp(claims)));
   }
-  return { append, fetch, post, stamp, storage, db, url, pending,
+  return { append, fetch, post, stamp, storage, db, url, pending, storeEnv,
     locus: async () => (await (await fetch(new Request(new URL("/wiki/" + id, url),
       { headers: { Accept: "application/json" } }))).json()) as Locus };
 }
@@ -149,6 +153,33 @@ describe("git/1 and bit/1 endpoint integration", () => {
     expect(await a.append([scratch("1441")], "00".repeat(32))).toMatchObject({ code: "root_mismatch" });
     expect(await a.post({ helix: MSG, id, type: "want", at: "00".repeat(32) })).toMatchObject({ code: "root_mismatch" });
     expect(await a.post({ helix: MSG, id, type: "want", weights: [] })).toMatchObject({ code: "bad_envelope" });
+  });
+
+  it("evicts the oldest challenge at 1,024 outstanding per scope and expires the rest", async () => {
+    const a = mirror("a"), claims = [scratch("1442")], other = "hgnc:1100";
+    const time = vi.spyOn(Date, "now").mockReturnValue(120_000);
+    try {
+      const request = { helix: MSG, type: "challenge", id };
+      const otherChallenge = await a.post({ ...request, id: other });
+      if (otherChallenge.type !== "challenge") throw new Error(JSON.stringify(otherChallenge));
+      const oldest = await a.stamp(claims);
+      const next = await a.stamp(claims);
+      for (let i = 0; i < 1023; i++) expect(await a.post(request)).toMatchObject({ type: "challenge" });
+      const append = { helix: MSG, type: "append", id, claims };
+      expect(await a.post({ ...append, stamp: oldest })).toMatchObject({ code: "stale_challenge" });
+      expect(await a.post({ ...append, stamp: next })).toMatchObject({ type: "joined" });
+      const otherClaims = [{ ...claims[0], subject: other }];
+      const otherStamp = mint(otherChallenge.scope, appendPayload(other, otherClaims), otherChallenge.challenge, otherChallenge.bits);
+      expect(await challengeStore(a.storeEnv as never, other).admit(other, otherClaims, otherStamp)).toBeNull();
+      expect(await a.post({ ...request, id: other })).toMatchObject({ type: "challenge" });
+      const expiring = await a.stamp(claims);
+      time.mockReturnValue(180_000);
+      expect(await a.post({ ...append, stamp: expiring })).toMatchObject({ code: "stale_challenge" });
+      await a.storeEnv.STORE.get(scopeOf(id)).alarm();
+      expect(await a.post(request)).toMatchObject({ type: "challenge", expires: 240_000 });
+    } finally {
+      time.mockRestore();
+    }
   });
 
   it("joins same-page writes and invalidates the index without serializing on a parent root", async () => {

@@ -142,7 +142,7 @@ For replication, validate the advertised root and inclusion paths and compare in
 
 Match on code rather than text. Wire failures use `bad_version`, `bad_envelope`, `bad_id`, `too_large`, `empty`, and `unknown_locus`.
 Claim failures use `bad_claim`, `bad_predicate`, `reverse_flow`, `no_label`, `unpinned`, `bad_source`, `hash_drift`, `evidence_mismatch`, `read_ceiling`, `retracted`, and `unavailable`.
-Stamp failures use `bad_stamp`, `weak_stamp`, `stamp_mismatch`, `stale_challenge`, and `rate_limited`.
+Stamp failures use `bad_stamp`, `weak_stamp`, `stamp_mismatch`, and `stale_challenge`.
 Graph failures use `root_mismatch` and the pinned catalog's D1–D6 codes.
 
 ## §6 Read status

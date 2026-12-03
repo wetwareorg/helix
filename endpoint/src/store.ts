@@ -12,17 +12,16 @@ export const INDEX_PAGES = 5000;
 const INDEX_CACHE_PAGES = 4;
 const LOCUS_CACHE_PAGES = 8;
 const CHALLENGE_LIFETIME = 60_000;
-const RATE_WINDOW = 10_000;
-const RATE_LIMIT = 128;
+const MAX_CHALLENGES = 1024;
 const STAMP_BITS = 12;
-const SWEEP_PAGE = 128;
+const CHALLENGES = "bit:challenges";
 
 export type Env = { STORE: DurableObjectNamespace<Store> };
 export type JoinResult = { code: Code } | {
   root: string; previous: string; delta: string; step: string; count: number;
 };
 type StoredPage = Locus & { format: "git/1" };
-type ChallengeRecord = { id: string; expires: number };
+type ChallengeRecord = [challenge: string, expires: number];
 type Challenge = { scope: string; challenge: string; expires: number; bits: number };
 
 export function scopeOf(id: string): string { return "append:" + id.toLowerCase(); }
@@ -145,19 +144,16 @@ export class Store extends DurableObject {
     if (!isId(id)) return { code: "bad_id" };
     return this.serial("edge", async () => {
       const now = Date.now();
-      const window = Math.floor(now / RATE_WINDOW);
-      const rate = await this.ctx.storage.get<{ window: number; count: number }>("bit:rate");
-      const count = rate?.window === window ? rate.count + 1 : 1;
-      if (count > RATE_LIMIT) return { code: "rate_limited" };
-      const challenge = hex(crypto.getRandomValues(new Uint8Array(32)));
+      const outstanding = await this.challenges(now);
+      let challenge: string;
+      do { challenge = hex(crypto.getRandomValues(new Uint8Array(32))); }
+      while (outstanding.some(([issued]) => issued === challenge));
       const expires = now + CHALLENGE_LIFETIME;
-      await this.ctx.storage.put({
-        "bit:rate": { window, count },
-        ["bit:challenge:" + challenge]: { id, expires } satisfies ChallengeRecord,
-        [expiryKey(expires, challenge)]: challenge,
-      });
+      if (outstanding.length === MAX_CHALLENGES) outstanding.shift();
+      outstanding.push([challenge, expires]);
       const alarm = await this.ctx.storage.getAlarm();
       if (alarm === null || alarm > expires) await this.ctx.storage.setAlarm(expires);
+      await this.ctx.storage.put(CHALLENGES, outstanding);
       return { scope: scopeOf(id), challenge, expires, bits: STAMP_BITS };
     });
   }
@@ -165,32 +161,34 @@ export class Store extends DurableObject {
   async admit(id: string, claims: Claim[], input: unknown): Promise<Code | null> {
     if (!isStamp(input)) return "bad_stamp";
     return this.serial("edge", async () => {
-      const key = "bit:challenge:" + input.challenge;
-      const record = await this.ctx.storage.get<ChallengeRecord>(key);
-      const known = new Set<string>();
-      if (record?.id === id && record.expires > Date.now()) known.add(input.challenge);
+      const outstanding = await this.challenges(Date.now());
+      const key = outstanding.findIndex(([challenge]) => challenge === input.challenge);
+      const known = new Set(key < 0 ? [] : [input.challenge]);
       const code = verifyStamp(input, STAMP_BITS, known, new Set(),
         { scope: scopeOf(id), payload: appendPayload(id, claims) });
-      if (!code) await this.ctx.storage.delete([key, expiryKey(record!.expires, input.challenge)]);
+      if (!code) {
+        outstanding.splice(key, 1);
+        await this.saveChallenges(outstanding);
+      }
       return code;
     });
   }
 
   async alarm(): Promise<void> {
     await this.serial("edge", async () => {
-      const entries = await this.ctx.storage.list<string>({ prefix: "bit:expiry:", limit: SWEEP_PAGE });
-      const now = Date.now();
-      const expired: string[] = [];
-      let next: number | undefined;
-      for (const [key, challenge] of entries) {
-        const expires = Number(key.split(":")[2]);
-        if (expires > now) { next = expires; break; }
-        expired.push(key, "bit:challenge:" + challenge);
-      }
-      for (let i = 0; i < expired.length; i += 128) await this.ctx.storage.delete(expired.slice(i, i + 128));
-      if (next !== undefined) await this.ctx.storage.setAlarm(next);
-      else if (entries.size === SWEEP_PAGE) await this.ctx.storage.setAlarm(now + 1);
+      const outstanding = await this.challenges(Date.now());
+      if (outstanding.length) await this.ctx.storage.setAlarm(Math.min(...outstanding.map(([, expires]) => expires)));
+      await this.saveChallenges(outstanding);
     });
+  }
+
+  private async challenges(now: number): Promise<ChallengeRecord[]> {
+    return ((await this.ctx.storage.get<ChallengeRecord[]>(CHALLENGES)) ?? []).filter(([, expires]) => expires > now);
+  }
+
+  private async saveChallenges(outstanding: ChallengeRecord[]): Promise<void> {
+    if (outstanding.length) await this.ctx.storage.put(CHALLENGES, outstanding);
+    else await this.ctx.storage.delete(CHALLENGES);
   }
 
   async dahJoin(id: string, claims: Claim[], expected?: string): Promise<JoinResult> {
@@ -240,10 +238,10 @@ export class Store extends DurableObject {
   }
 }
 
-function expiryKey(expires: number, challenge: string): string {
-  return "bit:expiry:" + expires.toString().padStart(16, "0") + ":" + challenge;
-}
-
 export function store(env: Env): DurableObjectStub<Store> {
   return env.STORE.get(env.STORE.idFromName("genome"));
+}
+
+export function challengeStore(env: Env, id: string): DurableObjectStub<Store> {
+  return env.STORE.get(env.STORE.idFromName(scopeOf(id)));
 }

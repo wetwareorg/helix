@@ -10,7 +10,7 @@ export type Code =
   | "evidence_mismatch" | "read_ceiling" | "retracted" | "unavailable"
   | "rank_violation" | "empty_sources" | "empty_targets" | "unknown_vertex" | "unsorted_or_dup"
   | "bad_version" | "root_mismatch" | "invalid_proof" | "unknown_root"
-  | "rank_mismatch" | "collision" | "bad_stamp" | "weak_stamp" | "stamp_mismatch" | "stale_challenge" | "rate_limited";
+  | "rank_mismatch" | "collision" | "bad_stamp" | "weak_stamp" | "stamp_mismatch" | "stale_challenge";
 
 export const READS = [
   "unread", "metadata-only", "abstract-read", "fulltext-claim-checked", "second-read", "human-oracle",
