@@ -226,6 +226,11 @@ describe("git/1 and bit/1 endpoint integration", () => {
     expect(replySchema(reply), JSON.stringify(replySchema.errors)).toBe(true);
     expect(await (await get("/wiki/" + id + "?limit=2")).json()).toEqual(reply);
     if (reply.type !== "have") throw new Error(JSON.stringify(reply));
+    const last = await a.post({ ...want, limit: 32 });
+    if (last.type !== "have" || last.next !== null) throw new Error(JSON.stringify(last));
+    const done = await a.post({ ...want, at: last.root, after: last.keys.at(-1)!.key });
+    expect(done).toMatchObject({ type: "have", root: last.root, keys: [], next: null });
+    expect(replySchema(done), JSON.stringify(replySchema.errors)).toBe(true);
     const branch = { helix: MSG, type: "want", id, at: reply.root, branch: "v:" };
     expect(requestSchema(branch)).toBe(true);
     const branchReply = await a.post(branch);
