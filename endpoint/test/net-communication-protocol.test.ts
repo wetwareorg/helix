@@ -2,6 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import Ajv2020 from "ajv/dist/2020";
+import requestSpec from "../src/msg-request.schema.json";
 import { spawnSync } from "node:child_process";
 import { URL as NodeURL } from "node:url";
 import endpoint from "../src/endpoint";
@@ -171,6 +172,17 @@ describe("git/1 and bit/1 endpoint integration", () => {
     const [joined, read] = await a.post([append, want]) as unknown as Reply[];
     if (joined.type !== "joined") throw new Error(JSON.stringify(joined));
     expect(read).toMatchObject({ type: "have", root: joined.result.root });
+  });
+
+  it("caps appends at four in both the schema and the runtime", async () => {
+    const a = mirror("a"), claims = [scratch("1667")];
+    const append = { helix: MSG, type: "append", id, claims, stamp: await a.stamp(claims) };
+    const want = { helix: MSG, type: "want", id };
+    const requests = [append, want, append, append, append];
+    const validate = new Ajv2020().compile(requestSpec);
+    expect(validate(requests)).toBe(true);
+    expect(await a.post([...requests, append])).toMatchObject({ code: "too_large" });
+    expect(validate([...requests, append])).toBe(false);
   });
 
   it("joins scratch immediately while a template pin is checked on the verifier binding", async () => {

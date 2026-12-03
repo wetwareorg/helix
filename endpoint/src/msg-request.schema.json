@@ -11,7 +11,18 @@
         "$ref": "#/$defs/message"
       },
       "maxItems": 32,
-      "minItems": 1
+      "minItems": 1,
+      "contains": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "append"
+          }
+        },
+        "required": ["type"]
+      },
+      "minContains": 0,
+      "maxContains": 4
     }
   ],
   "$defs": {
