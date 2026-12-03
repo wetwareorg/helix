@@ -49,9 +49,9 @@ Current ownership is queried directly from `Bases`; helix does not snapshot tran
 
 ## Rules
 
-- **No bases.** A page holds roots, counts, lengths and receipts. A claim whose value holds a base is refused like any free text (contract §1).
+web's S3 (one name per value) and S4 (no bases outside sequence files) hold here and are stated only in web's contract §13. A claim whose value holds a base is refused like any free text (contract §1).
+
 - **`sequence-root` is a chain root.** It is the salted Bases `root`, not web's unsalted sequence root `sha256(ascii(seq))`. The two never compare equal. A tesseract target, a loop header and a pool file name the unsalted sequence root; they reach a page by its token id, and only someone holding the salt can show they name the page's sequence.
-- **One name per value.** A web root, a sequence root, a chain root, a loop head, a plan root and a locus root are different objects. A claim of one predicate never holds another's value.
 - **Pin, never vendor.** web, bases and tesseract are cited by repository and commit (`docs/pin-references.md`); none of their files are copied here.
 
 ## Falsification

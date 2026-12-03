@@ -135,9 +135,7 @@ Digest spellings in JSON: `root`, `rna`, `offer` and `core` are bare `hex`; clai
 
 Two claims that differ only in attestations have the same `cid`, so the second is a `duplicate`. The root covers the attestations through `chash`.
 
-- **Monoid.** Loci compose by concatenation; the empty locus is the identity.
 - **No duplicates.** An edit whose `append` repeats a claim, or contains a claim already in the locus, is refused (`duplicate`). So `root(new)` is computable from `parent` and `append` alone, and `content` grows as a set.
-- **Join-semilattice.** `content` under union is commutative, associative and idempotent (a grow-only set). Two agents adding the same claim end with one copy: the second is told `duplicate` and drops it.
 - **Prefix order.** An edit is valid only if `parent` is the current root. Old roots stay checkable: every sealed version is a prefix of the next.
 - **Part closure.** Every page has the same envelope: ID, `label`, root, receipt. As BioBrick parts share a prefix and suffix, `part-of` claims join pages into composites that are again pages, so composition never needs a new format.
 - **Typed graph.** Claims with an `id` object are edges. `genome.json` is a directed multigraph with these labels and object kinds:
