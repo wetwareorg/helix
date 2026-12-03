@@ -1,82 +1,24 @@
-// The verifier agent: POST /verify. It holds the verifier key, reads the store and the
-// pinned authorities, and signs one VerifyResponse. It never writes.
-import { importSecret, signObject } from "./lib/crypto";
-import { checkEdit } from "./lib/verify";
-import { store, type Store } from "./store";
-import {
-  helixSignatureOk, offerDigest, readBody, rnaDigest, type Offer, type PaymentPayload, type VerifyResponse,
-} from "./lib/x402";
-import type { Json } from "./lib/jcs";
+import { checkPins } from "./lib/verify";
+import { checkClaims, MAX_CLAIMS } from "./lib/claim-git";
+import { isId, type Claim } from "./lib/model";
+import { fields } from "./msg";
+import { store, type Env } from "./store";
 
 export { Store } from "./store";
 
-type Env = {
-  STORE: DurableObjectNamespace<Store>;
-  HELIX_SK: string;
-  HELIX_KEY: string;
-};
+type VerifierEnv = Env & { AUTHORITY_MIRRORS?: string };
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    if (request.method !== "POST" || url.pathname !== "/verify") {
-      return json({ code: "bad_envelope", id: null }, 404);
-    }
-    const raw = await readBody(request);
-    if (raw === null) return json({ code: "too_large", id: null }, 413);
-
-    let body: {
-      paymentPayload: PaymentPayload;
-      paymentRequirements: Json;
-      offer: Offer;
-      route: string;
-    };
-    try {
-      body = JSON.parse(raw);
-    } catch {
-      return json({ code: "bad_envelope", id: null }, 400);
-    }
-
-    const db = store(env as never);
-    const roles = await db.roles();
-    const signer = await helixSignatureOk(
-      request.headers.get("Helix-Signature"),
-      body as unknown as Json,
-      roles.endpoint,
-    );
-    if (!signer) return json({ code: "no_role", id: null }, 403);
-
-    const rna = body.paymentPayload?.payload?.rna;
-    if (!rna || typeof rna !== "object") return json({ code: "bad_envelope", id: null }, 400);
-
-    const code = await checkEdit({
-      payload: body.paymentPayload,
-      paymentRequirements: body.paymentRequirements,
-      offer: body.offer,
-      route: body.route,
-      verifierKey: env.HELIX_KEY,
-      roles,
-      chain: await db.chain(),
-      locus: await db.locus(body.route),
-    });
-
-    const base = {
-      payer: rna.editor,
-      rna: await rnaDigest(rna),
-      offer: await offerDigest(body.offer),
-      verifier: env.HELIX_KEY,
-    };
-    const response: Omit<VerifyResponse, "sig"> = code
-      ? { isValid: false, invalidReason: code, ...base }
-      : { isValid: true, ...base };
-    const sk = await importSecret(env.HELIX_SK);
-    return json({ ...response, sig: await signObject(sk, response as unknown as Json) });
+  async fetch(request: Request, env: VerifierEnv): Promise<Response> {
+    if (request.method !== "POST" || new URL(request.url).pathname !== "/check")
+      return Response.json({ code: "bad_envelope" }, { status: 404 });
+    const value: unknown = await request.json();
+    if (!fields(value, ["id", "claims", "delta"]) || !isId(value.id) || !Array.isArray(value.claims) ||
+      value.claims.length > MAX_CLAIMS) return Response.json({ code: "bad_envelope" }, { status: 400 });
+    const prior = (await store(env).locus(value.id))?.claims ?? [];
+    const code = await checkClaims(value.id, value.claims, prior) ??
+      await checkPins(value.claims as Claim[], env.AUTHORITY_MIRRORS);
+    return code ? Response.json({ code }, { status: code === "unavailable" ? 503 : 422 }) :
+      new Response(null, { status: 204 });
   },
 };
-
-function json(body: Json, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}

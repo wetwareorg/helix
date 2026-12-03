@@ -1,0 +1,76 @@
+{
+  "delta_prev_reference": {
+    "delta_contains_previous_vertex": false,
+    "joined_root": "84f10eb8c87a2c18ed88ce62a3ece23de4156d1430d86dfd000aef3b09d01d0e",
+    "previous_vid": "b69ae940e17d60cd464af7042b67de891d86d4990df77841b0f1dc48c0e3970e"
+  },
+  "eid": "0227bc47dcb46a53f2b5b62a85f392d34fc8bb674d1fd1c80222a0b7dcebf41b",
+  "format": "git/1",
+  "join_laws": {
+    "associative": true,
+    "commutative": true,
+    "delta_roots": [
+      "b75bc0ebb995ece9aea4e8c3b0bdf2c4b758ee1b9c20c09951995ecb96233edd",
+      "a6e17fe6151c7e1d3a62165bf0e2cdcf3d5d1267c580017bd4523002e4b9ce7e",
+      "13d90edc9735cc25c0b81b0ea25ec18afd52ed8437eebc8d3bd5ba7703b9535c"
+    ],
+    "idempotent": true
+  },
+  "refusals": [
+    {
+      "case": "D1_rank_violation",
+      "code": "rank_violation"
+    },
+    {
+      "case": "D2_empty_sources",
+      "code": "empty_sources"
+    },
+    {
+      "case": "D2_empty_targets",
+      "code": "empty_targets"
+    },
+    {
+      "case": "D3_unknown_vertex",
+      "code": "unknown_vertex"
+    },
+    {
+      "case": "D4_unsorted_or_dup",
+      "code": "unsorted_or_dup"
+    },
+    {
+      "case": "D5_rank_mismatch",
+      "code": "rank_mismatch"
+    },
+    {
+      "case": "D6_collision",
+      "code": "collision"
+    }
+  ],
+  "root": "84f10eb8c87a2c18ed88ce62a3ece23de4156d1430d86dfd000aef3b09d01d0e",
+  "step": {
+    "delta_root": "cacebedbb1c57ebac8f13f1b7a476d5dfeb6f39251d7fa92142cd735a6e29fd4",
+    "hex": "676974311bfa5873f8e9bfb8b31e7ebadfadd6a961ac213b3b8750b8e3f3228033014d23cacebedbb1c57ebac8f13f1b7a476d5dfeb6f39251d7fa92142cd735a6e29fd484f10eb8c87a2c18ed88ce62a3ece23de4156d1430d86dfd000aef3b09d01d0e0000000000000004",
+    "length": 108,
+    "next_root": "84f10eb8c87a2c18ed88ce62a3ece23de4156d1430d86dfd000aef3b09d01d0e",
+    "previous_root": "1bfa5873f8e9bfb8b31e7ebadfadd6a961ac213b3b8750b8e3f3228033014d23"
+  },
+  "trie_roots": [
+    {
+      "key_count": 0,
+      "root": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "key_count": 1,
+      "root": "d25a7a81932c3889e2b83d7fe226e13d3cbd7f8d46e5097887dbee63bd39abe2"
+    },
+    {
+      "key_count": 2,
+      "root": "850b2d4fb56dc772eae93f3b491e8cc501bb0340aa9f16eb0d5f885890b1574d"
+    },
+    {
+      "key_count": 5,
+      "root": "16277184b42c40bed8605996a16f37292bf9489ad0b726b74726b1c2f1249043"
+    }
+  ],
+  "vid": "84ba6f82195e3af8a7bcdaa33cbb39c02a9e8cb54d5ab7a70753a1ff686e7000"
+}

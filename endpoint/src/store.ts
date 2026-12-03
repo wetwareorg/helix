@@ -1,180 +1,103 @@
-// The store: one Durable Object instance is the genome and its single lock
-// (systems/seal-page.md "one store lock"). Pages, receipts, spent nonces and
-// legacy offers are separate keys, so no single value has to hold the whole genome.
 import { DurableObject } from "cloudflare:workers";
 import { buildIndex } from "./lib/og";
 import { GENOME_SEED } from "./generated/static";
-import {
-  cid, foldRoot, isExpired, rootEmpty, type Chain, type Claim, type Genome, type Locus, type Receipt, type Roles,
-} from "./lib/model";
-import {
-  accAdd, accRoot, buildDah, claimsToDah, dahRoot, dahRootsStream, dahRootStream, emptyAcc, encodeOxRoots, joinDah,
-  lociToDah, verifyCriticReceipt, type CriticReceipt, type DahAcc, type DahDelta, type DahState,
-} from "./lib/dah";
-
-const DAH_PAGE = 10_000;
-const ACC_KEY = "dah:acc";
-const MIGRATE_KEYS = 5000;
-const MIGRATE_LOCI = 200;
-const SWEEP_PAGE = 128;
-const SWEEP_PREFIXES = ["offer:", "spent:"];
-const INDEX_CACHE_PAGES = 4;
-
-/**
- * The `og-dah-acc/1` accumulator over every `dah:v:`/`dah:e:` key, kept beside them. A store sealed before
- * it existed builds it from the alarm: `scan` is the last key folded in so far ("" for none, null once every
- * key is) and `reproject` the last `locus:` key re-projected through `claimsToDah` (null once every page is).
- */
-type AccRecord = DahAcc & { scan: string | null; reproject: string | null };
-
-const covered = (rec: AccRecord, key: string) => rec.scan === null || key <= rec.scan;
-
-export type SettleInput = {
-  id: string;
-  editor: string;
-  verifier: string;
-  sealer: string;
-  parent: string;
-  nonce: string;
-  expires: string;
-  key: string;
-  rnaDigest: string;
-  append: Claim[];
-  /** The sealer's receipt and signed SettleResponse, stored with the append in one put. */
-  receipt: Receipt;
-  response: Record<string, unknown>;
-};
-
-export type SettleOutcome =
-  | { state: "sealed" | "receipt"; receipt: Receipt; response?: Record<string, unknown> }
-  | { state: "fail"; code: string };
+import { isId, type Claim, type Code, type Genome, type Locus } from "./lib/model";
+import { isStamp, verifyStamp } from "./lib/bit";
+import { hex, unhex } from "./lib/bytes";
+import { checkClaims, locusRoot, project, unionClaims, MAX_CLAIMS } from "./lib/claim-git";
+import { eid, GitRefusal, join, root, step, vid } from "./lib/git";
+import { joinCut, PortRefusal, portId, type PortEdge } from "./lib/port";
+import { INDEX, answerIndex, answerWant, indexHeads, type Want } from "./msg";
 
 export const INDEX_PAGES = 5000;
+const INDEX_CACHE_PAGES = 4;
+const LOCUS_CACHE_PAGES = 8;
+const CHALLENGE_LIFETIME = 60_000;
+const MAX_CHALLENGES = 1024;
+const STAMP_BITS = 12;
+const CHALLENGES = "bit:challenges";
+const PROMOTIONS = "promotions";
+const MAX_PROMOTIONS = 128;
+const MAX_ATTEMPTS = 4;
+const PROMOTION_TTL = 15 * 60_000;
+const PROMOTION_RETRY = 60_000;
 
-export type Env = { STORE: DurableObjectNamespace<Store>; HELIX_SEED?: string };
+export type Env = { STORE: DurableObjectNamespace<Store> };
+type SealerEnv = Env & { VERIFIER: Fetcher; PORT_PINS?: Record<string, string>; PORT_LEVELS?: Record<string, string> };
+export type PortResult = { root: string; edge: string } | { code: Code };
+export type Promotion = { id: string; claims: Claim[]; delta: string };
+type PromotionSchedule = Record<string, { due: number; expires?: number; attempts: number }>;
+export type JoinResult = { code: Code } | {
+  root: string; previous: string; delta: string; step: string; count: number;
+};
+type StoredPage = Locus & { format: "git/1" };
+type ChallengeRecord = [challenge: string, expires: number];
+type Challenge = { scope: string; challenge: string; expires: number; bits: number };
 
-export class Store extends DurableObject {
+export function scopeOf(id: string): string { return "append:" + id.toLowerCase(); }
+
+export class Store extends DurableObject<SealerEnv> {
+  private initialized?: Promise<void>;
+  private readonly active = new Map<string, Promise<unknown>>();
+  private readonly loci = new Map<string, Promise<Locus | null>>();
+
   async init(): Promise<void> {
+    if (!this.initialized) this.initialized = this.seed().catch(error => {
+      this.initialized = undefined;
+      throw error;
+    });
+    await this.initialized;
+  }
+
+  private async seed(): Promise<void> {
     if (await this.ctx.storage.get("helix")) return;
-    // One put is atomic, so a store is either fully seeded or not seeded at all.
-    const seed: Record<string, unknown> = {
-      helix: 2,
-      roles: GENOME_SEED.roles,
-      chain: GENOME_SEED.chain,
-      ids: Object.keys(GENOME_SEED.loci),
-      updated: new Date().toISOString().slice(0, 10),
+    const storage: Record<string, unknown> = {
+      helix: 2, ids: Object.keys(GENOME_SEED.loci), updated: new Date().toISOString().slice(0, 10),
     };
-    for (const [id, locus] of Object.entries(GENOME_SEED.loci)) seed["locus:" + id] = locus;
-    seed[ACC_KEY] = { ...emptyAcc(), scan: null, reproject: null } satisfies AccRecord;
-    await this.ctx.storage.put(seed);
-    await this.putDahDelta(await lociToDah(GENOME_SEED.loci));
-    await this.ctx.storage.put("dah:seeded", true);
-  }
-
-  private async accRecord(): Promise<AccRecord> {
-    const rec = await this.ctx.storage.get<AccRecord>(ACC_KEY);
-    if (rec) return rec;
-    const fresh: AccRecord = { ...emptyAcc(), scan: "", reproject: "" };
-    await this.ctx.storage.put(ACC_KEY, fresh);
-    await this.ctx.storage.setAlarm(Date.now());
-    return fresh;
-  }
-
-  /** Writes only the keys the graph lacks, and folds those into the accumulator in the same batch: O(|Δ|). */
-  private async putDahDelta(delta: DahState): Promise<void> {
-    const rec = await this.accRecord();
-    const entries: [string, number][] = [
-      ...Object.entries(delta.vertices).map(([vid, rank]): [string, number] => ["dah:v:" + vid, rank]),
-      ...delta.edges.map((eid): [string, number] => ["dah:e:" + eid, 1]),
-    ];
-    const have = new Set<string>();
-    for (let i = 0; i < entries.length; i += 128) {
-      for (const k of (await this.ctx.storage.get(entries.slice(i, i + 128).map(([k]) => k))).keys()) have.add(k);
-    }
-    const added = entries.filter(([k]) => !have.has(k));
-    const fold = added.filter(([k]) => covered(rec, k));
-    const next: AccRecord = {
-      ...rec,
-      ...accAdd(
-        rec,
-        fold.filter(([k]) => k.startsWith("dah:v:")).map(([k, r]): [string, number] => [k.slice(6), r]),
-        fold.filter(([k]) => k.startsWith("dah:e:")).map(([k]) => k.slice(6)),
-      ),
-    };
-    // No await between the puts, so the new keys and the accumulator land in one atomic batch.
-    const writes: Promise<void>[] = [];
-    for (let i = 0; i < added.length; i += 127) writes.push(this.ctx.storage.put(Object.fromEntries(added.slice(i, i + 127))));
-    writes.push(this.ctx.storage.put(ACC_KEY, next));
-    await Promise.all(writes);
-  }
-
-  /** One alarm's worth of building the accumulator for a store sealed before it; true while work remains. */
-  private async migrateStep(): Promise<boolean> {
-    await this.init();
-    const rec = await this.accRecord();
-    if (rec.scan !== null) {
-      const rows = await this.ctx.storage.list<number>({
-        ...(rec.scan ? { startAfter: rec.scan } : { start: "dah:e:" }),
-        end: "dah:w",
-        limit: MIGRATE_KEYS,
-      });
-      const vertices: [string, number][] = [];
-      const edges: string[] = [];
-      let last = rec.scan;
-      for (const [k, v] of rows) {
-        last = k;
-        if (k.startsWith("dah:v:")) vertices.push([k.slice(6), v]);
-        else if (k.startsWith("dah:e:")) edges.push(k.slice(6));
-      }
-      const scan = rows.size < MIGRATE_KEYS ? null : last;
-      await this.ctx.storage.put(ACC_KEY, { ...rec, ...accAdd(rec, vertices, edges), scan } satisfies AccRecord);
-    } else if (rec.reproject !== null) {
-      const rows = await this.ctx.storage.list<Locus>({
-        prefix: "locus:",
-        ...(rec.reproject ? { startAfter: rec.reproject } : {}),
-        limit: MIGRATE_LOCI,
-      });
-      let delta: DahState = { vertices: {}, edges: [] };
-      let last = rec.reproject;
-      for (const [k, locus] of rows) {
-        last = k;
-        delta = joinDah(delta, await claimsToDah(locus.claims));
-      }
-      await this.putDahDelta(delta);
-      const after = (await this.ctx.storage.get<AccRecord>(ACC_KEY))!;
-      await this.ctx.storage.put(ACC_KEY, { ...after, reproject: rows.size < MIGRATE_LOCI ? null : last } satisfies AccRecord);
-    }
-    const now = (await this.ctx.storage.get<AccRecord>(ACC_KEY))!;
-    return now.scan !== null || now.reproject !== null;
-  }
-
-  private async ensureDahSeeded(): Promise<void> {
-    await this.init();
-    if (await this.ctx.storage.get<boolean>("dah:seeded")) return;
-    const g = await this.genome();
-    await this.putDahDelta(await lociToDah(g.loci));
-    await this.ctx.storage.put("dah:seeded", true);
-  }
-
-  async roles(): Promise<Roles> {
-    await this.init();
-    return (await this.ctx.storage.get<Roles>("roles"))!;
-  }
-
-  async chain(): Promise<Chain> {
-    await this.init();
-    return (await this.ctx.storage.get<Chain>("chain")) ?? null;
+    for (const [id, locus] of Object.entries(GENOME_SEED.loci))
+      storage["locus:" + id] = { ...locus, format: "git/1", root: locusRoot(locus.claims) };
+    await this.ctx.storage.put(storage);
   }
 
   async locus(id: string): Promise<Locus | null> {
-    await this.init();
-    return (await this.ctx.storage.get<Locus>("locus:" + id)) ?? null;
+    const cached = this.loci.get(id);
+    if (cached) return cached;
+    const pending = this.readLocus(id);
+    this.cacheLocus(id, pending);
+    try { return await pending; } catch (e) {
+      if (this.loci.get(id) === pending) this.loci.delete(id);
+      throw e;
+    }
   }
 
-  /**
-   * Page ids: the legacy `ids` array in seal order, then one `idx:` key per later page in id order, so a
-   * settle writes one small key instead of rewriting a list that grows with the genome.
-   */
+  private cacheLocus(id: string, pending: Promise<Locus | null>) {
+    if (this.loci.size >= LOCUS_CACHE_PAGES) this.loci.delete(this.loci.keys().next().value!);
+    this.loci.set(id, pending);
+  }
+
+  private async readLocus(id: string): Promise<Locus | null> {
+    await this.init();
+    const row = await this.ctx.storage.get<Locus | StoredPage>("locus:" + id);
+    if (!row) return null;
+    return { claims: row.claims, root: "format" in row ? row.root : locusRoot(row.claims) };
+  }
+
+  async want(message: Want) {
+    if (message.id === INDEX) return answerIndex(message, await this.indexSnapshot());
+    return answerWant(message, await this.locus(message.id));
+  }
+
+  private syncIndex?: Promise<ReturnType<typeof indexHeads>>;
+
+  private async indexSnapshot(): Promise<ReturnType<typeof indexHeads>> {
+    const pending = this.syncIndex ??= this.genome().then(({ loci }) =>
+      indexHeads(Object.fromEntries(Object.entries(loci).map(([id, locus]) => [id, locus.root]))));
+    try { return await pending; } catch (e) {
+      if (this.syncIndex === pending) this.syncIndex = undefined;
+      throw e;
+    }
+  }
+
   private async pageIds(after: string | null, limit: number): Promise<{ ids: string[]; more: boolean }> {
     const legacy = (await this.ctx.storage.get<string[]>("ids")) ?? [];
     const at = after === null ? 0 : legacy.indexOf(after) + 1;
@@ -189,6 +112,7 @@ export class Store extends DurableObject {
   }
 
   async genome(): Promise<Genome> {
+    await this.init();
     return this.genomeOf((await this.pageIds(null, Infinity)).ids);
   }
 
@@ -196,17 +120,10 @@ export class Store extends DurableObject {
     await this.init();
     const loci: Record<string, Locus> = {};
     for (const id of ids) {
-      const locus = await this.ctx.storage.get<Locus>("locus:" + id);
+      const locus = await this.locus(id);
       if (locus) loci[id] = locus;
     }
-    return {
-      helix: 2,
-      roles: await this.roles(),
-      chain: await this.chain(),
-      loci,
-      receipts: {},
-      spent: {},
-    };
+    return { ...GENOME_SEED, loci };
   }
 
   /** The index, at most INDEX_PAGES pages at a time; `next` is the cursor for the rest. */
@@ -237,232 +154,225 @@ export class Store extends DurableObject {
     return buildIndex(genome, updated, next);
   }
 
-  /** Builds the DAH accumulator a page at a time if it is behind, then drops expired offers and spent nonces. */
-  async alarm(): Promise<void> {
-    await this.serial(() => this.sweep());
+  private serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const result = (this.active.get(key) ?? Promise.resolve()).then(fn);
+    const tail = result.catch(() => {});
+    this.active.set(key, tail);
+    void tail.then(() => { if (this.active.get(key) === tail) this.active.delete(key); });
+    return result;
   }
 
-  private async sweep(): Promise<void> {
-    if (await this.migrateStep()) {
-      await this.ctx.storage.setAlarm(Date.now() + 100);
+  async issue(id: string): Promise<Challenge | { code: Code }> {
+    if (!isId(id)) return { code: "bad_id" };
+    return this.serial("edge", async () => {
+      const now = Date.now();
+      const outstanding = await this.challenges(now);
+      let challenge: string;
+      do { challenge = hex(crypto.getRandomValues(new Uint8Array(32))); }
+      while (outstanding.some(([issued]) => issued === challenge));
+      const expires = now + CHALLENGE_LIFETIME;
+      if (outstanding.length === MAX_CHALLENGES) outstanding.shift();
+      outstanding.push([challenge, expires]);
+      const alarm = await this.ctx.storage.getAlarm();
+      if (alarm === null || alarm > expires) await this.ctx.storage.setAlarm(expires);
+      await this.ctx.storage.put(CHALLENGES, outstanding);
+      return { scope: scopeOf(id), challenge, expires, bits: STAMP_BITS };
+    });
+  }
+
+  async admit(id: string, payload: string, input: unknown): Promise<Code | null> {
+    if (!isStamp(input)) return "bad_stamp";
+    return this.serial("edge", async () => {
+      const outstanding = await this.challenges(Date.now());
+      const key = outstanding.findIndex(([challenge]) => challenge === input.challenge);
+      const known = new Set(key < 0 ? [] : [input.challenge]);
+      const code = verifyStamp(input, STAMP_BITS, known, new Set(),
+        { scope: scopeOf(id), payload });
+      if (!code) {
+        outstanding.splice(key, 1);
+        await this.saveChallenges(outstanding);
+      }
+      return code;
+    });
+  }
+
+  async alarm(): Promise<void> {
+    const schedule = await this.ctx.storage.get<PromotionSchedule>(PROMOTIONS);
+    if (schedule) {
+      await this.runPromotion(schedule);
       return;
     }
-    const now = Date.now();
-    const cursor = await this.ctx.storage.get<{ group: number; after?: string; next: number | null }>("sweep");
-    const group = cursor?.group ?? 0;
-    let next = cursor?.next ?? Infinity;
-    const rows = await this.ctx.storage.list<{ expires: string } | string>({
-      prefix: SWEEP_PREFIXES[group], startAfter: cursor?.after, limit: SWEEP_PAGE,
+    await this.serial("edge", async () => {
+      const outstanding = await this.challenges(Date.now());
+      if (outstanding.length) await this.ctx.storage.setAlarm(Math.min(...outstanding.map(([, expires]) => expires)));
+      await this.saveChallenges(outstanding);
     });
-    const stale: string[] = [];
-    let after: string | undefined;
-    for (const [k, v] of rows) {
-      const at = Date.parse(typeof v === "string" ? v : v.expires);
-      if (at <= now) stale.push(k);
-      else if (Number.isFinite(at)) next = Math.min(next, at);
-      after = k;
-    }
-    if (stale.length) await this.ctx.storage.delete(stale);
-    const moreInGroup = rows.size === SWEEP_PAGE;
-    const nextGroup = moreInGroup ? group : group + 1;
-    if (nextGroup < SWEEP_PREFIXES.length) {
-      await this.ctx.storage.put("sweep", {
-        group: nextGroup, ...(moreInGroup && { after }), next: Number.isFinite(next) ? next : null,
-      });
-      await this.ctx.storage.setAlarm(now + 100);
-    } else {
-      await this.ctx.storage.delete("sweep");
-      if (next !== Infinity) await this.ctx.storage.setAlarm(Math.max(now, next + 1000));
-    }
   }
 
-  private async sweepAt(at: number): Promise<void> {
-    const cursor = await this.ctx.storage.get<{ group: number; after?: string; next: number | null }>("sweep");
-    if (cursor && (cursor.next === null || at < cursor.next)) {
-      await this.ctx.storage.put("sweep", { ...cursor, next: at });
-    }
-    const current = await this.ctx.storage.getAlarm();
-    if (current === null || current > at + 1000) await this.ctx.storage.setAlarm(at + 1000);
+  private async challenges(now: number): Promise<ChallengeRecord[]> {
+    return ((await this.ctx.storage.get<ChallengeRecord[]>(CHALLENGES)) ?? []).filter(([, expires]) => expires > now);
   }
 
-  async getOffer(nonce: string): Promise<Record<string, unknown> | null> {
-    const row = await this.ctx.storage.get<{ offer: Record<string, unknown>; expires: string }>(
-      "offer:" + nonce,
-    );
-    if (!row) return null;
-    if (isExpired(row.expires)) {
-      await this.ctx.storage.delete("offer:" + nonce);
+  private async saveChallenges(outstanding: ChallengeRecord[]): Promise<void> {
+    if (outstanding.length) await this.ctx.storage.put(CHALLENGES, outstanding);
+    else await this.ctx.storage.delete(CHALLENGES);
+  }
+
+  async enqueuePromotion(job: Promotion): Promise<"promotion_full" | null> {
+    return this.ctx.storage.transaction(async txn => {
+      const schedule = await txn.get<PromotionSchedule>(PROMOTIONS) ?? {};
+      if (Object.hasOwn(schedule, job.delta)) return null;
+      if (Object.keys(schedule).length >= MAX_PROMOTIONS) return "promotion_full";
+      const now = Date.now();
+      schedule[job.delta] = { due: now, attempts: 0 };
+      await txn.put({ [PROMOTIONS]: schedule, ["promotion:" + job.delta]: job });
+      await schedulePromotions(txn, schedule);
       return null;
-    }
-    return row.offer;
-  }
-
-  /** The stored receipt for an editor's idempotency key, with its signed response once issued. */
-  async receipt(
-    editor: string,
-    key: string,
-  ): Promise<{ rna: string; receipt: Receipt; response?: Record<string, unknown> } | null> {
-    return (await this.ctx.storage.get("receipt:" + editor + ":" + key)) ?? null;
-  }
-
-  /**
-   * systems/seal-page.md: the whole settle runs here, so the receipt lookup, nonce,
-   * parent and duplicate checks and the append cannot interleave with another edit.
-   * Signatures, roles and key separation are checked by the sealer before this call.
-   */
-  async settle(input: SettleInput): Promise<SettleOutcome> {
-    return this.serial(() => this.settleOnce(input));
-  }
-
-  /** Hashing awaits between reads and puts; settles, joins and migration steps are chained so none interleave. */
-  private serial<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.settling.then(fn);
-    this.settling = run.catch(() => undefined);
-    return run;
-  }
-
-  private settling: Promise<unknown> = Promise.resolve();
-
-  private async settleOnce(input: SettleInput): Promise<SettleOutcome> {
-    await this.init();
-    const receiptKey = "receipt:" + input.editor + ":" + input.key;
-    const stored = await this.ctx.storage.get<{
-      rna: string;
-      receipt: Receipt;
-      response?: Record<string, unknown>;
-    }>(receiptKey);
-    if (stored) {
-      if (stored.rna === input.rnaDigest) {
-        return { state: "receipt", receipt: stored.receipt, response: stored.response };
-      }
-      return { state: "fail", code: "replay" };
-    }
-    if (await this.ctx.storage.get("spent:" + input.nonce)) return { state: "fail", code: "expired" };
-    if (isExpired(input.expires)) return { state: "fail", code: "expired" };
-
-    const locus: Locus = (await this.locus(input.id)) ?? { claims: [], root: await rootEmpty() };
-    if (input.parent !== locus.root) return { state: "fail", code: "stale_parent" };
-
-    const have = new Set(await Promise.all(locus.claims.map(cid)));
-    const adding = await Promise.all(input.append.map(cid));
-    for (const c of adding) {
-      if (have.has(c)) return { state: "fail", code: "duplicate" };
-      have.add(c);
-    }
-
-    let root = locus.root;
-    for (const c of input.append) root = await foldRoot(root, c);
-    const next: Locus = { claims: [...locus.claims, ...input.append], root };
-
-    const receipt = input.receipt;
-    if (
-      receipt.root !== root || receipt.rna !== input.rnaDigest || receipt.id !== input.id ||
-      receipt.editor !== input.editor || receipt.verifier !== input.verifier || receipt.sealer !== input.sealer
-    ) {
-      return { state: "fail", code: "bad_envelope" };
-    }
-
-    const isNew = locus.claims.length === 0;
-    const dahDelta = await claimsToDah(input.append);
-
-    await this.ctx.storage.put({
-      ["locus:" + input.id]: next,
-      ...(isNew ? { ["idx:" + input.id]: 1 } : {}),
-      updated: receipt.at.slice(0, 10),
-      [receiptKey]: { rna: input.rnaDigest, receipt, response: input.response },
-      ["spent:" + input.nonce]: input.expires,
-    });
-    this.indexCache.clear();
-    await this.putDahDelta(dahDelta);
-    await this.ctx.storage.delete("offer:" + input.nonce);
-    await this.sweepAt(Date.parse(input.expires));
-    return { state: "sealed", receipt, response: input.response };
-  }
-
-  async dahState(): Promise<DahState> {
-    await this.ensureDahSeeded();
-    const vertices: Record<string, number> = {};
-    for (const [k, rank] of await this.ctx.storage.list<number>({ prefix: "dah:v:" })) {
-      vertices[k.slice("dah:v:".length)] = rank;
-    }
-    const edges: string[] = [];
-    for (const [k] of await this.ctx.storage.list<number>({ prefix: "dah:e:" })) {
-      edges.push(k.slice("dah:e:".length));
-    }
-    return { vertices, edges: edges.sort() };
-  }
-
-  /** Sorted `prefix` keys, `DAH_PAGE` at a time, with the prefix stripped. */
-  private async *dahKeys(prefix: string, each?: (v: number) => void): AsyncIterable<string[]> {
-    let startAfter: string | undefined;
-    for (;;) {
-      const rows = await this.ctx.storage.list<number>({ prefix, startAfter, limit: DAH_PAGE });
-      const ids: string[] = [];
-      for (const [k, v] of rows) {
-        ids.push(k.slice(prefix.length));
-        each?.(v);
-        startAfter = k;
-      }
-      if (ids.length) yield ids;
-      if (rows.size < DAH_PAGE) return;
-    }
-  }
-
-  /**
-   * `/dah`: counts, max rank and the `og-dah-acc/1` root, read from the accumulator in O(1). `ready` is false
-   * while an older store is still building it. `full` also streams the frozen `og-dah-root/1` root, O(V + E):
-   * one pass counts (the root length-prefixes each list), a second hashes.
-   */
-  async dahSummary(full = false): Promise<{
-    helix: 2; acc: string; vertices: number; edges: number; max_rank: number; ready: boolean;
-    migrating?: { scan: string | null; reproject: string | null }; root?: string;
-  }> {
-    await this.ensureDahSeeded();
-    const rec = await this.accRecord();
-    const ready = rec.scan === null && rec.reproject === null;
-    const out = {
-      helix: 2 as const, acc: await accRoot(rec), vertices: rec.vertices, edges: rec.edges, max_rank: rec.max_rank, ready,
-      ...(ready ? {} : { migrating: { scan: rec.scan, reproject: rec.reproject } }),
-    };
-    if (!full) return out;
-    let vertices = 0, edges = 0;
-    for await (const p of this.dahKeys("dah:v:")) vertices += p.length;
-    for await (const p of this.dahKeys("dah:e:")) edges += p.length;
-    const root = await dahRootStream(vertices, () => this.dahKeys("dah:v:"), edges, () => this.dahKeys("dah:e:"));
-    return { ...out, root };
-  }
-
-  /**
-   * Monotone join-semilattice DAH merge (`G_next = G_prev ⊔ Δ`); no `stale_parent` lock contention. The
-   * accumulator moves in O(|Δ|); the frozen `og-dah-root/1` roots in `O(x)` are streamed, never held in memory.
-   */
-  async dahJoin(
-    delta: DahDelta,
-    observerTag = 1,
-    receipt?: CriticReceipt,
-    allowedVkeys: readonly string[] = [],
-  ): Promise<
-    | { ok: true; oxHex: string; oxSha256: string; prevRoot: string; deltaRoot: string; nextRoot: string; maxRank: number; acc: string }
-    | { ok: false; code: string }
-  > {
-    const built = await buildDah(delta);
-    if (!built.ok) return built;
-    await this.ensureDahSeeded();
-    return this.serial(async () => {
-      const { prevRoot, nextRoot, maxRank } = await dahRootsStream(
-        (each) => this.dahKeys("dah:v:", each), () => this.dahKeys("dah:e:"), built.state,
-      );
-      const ox = await encodeOxRoots(observerTag, prevRoot, await dahRoot(built.state), nextRoot, maxRank);
-      if (receipt) {
-        const err = verifyCriticReceipt(receipt, ox.oxHex, allowedVkeys);
-        if (err) return { ok: false as const, code: err };
-      }
-      await this.putDahDelta(built.state);
-      return { ok: true as const, ...ox, acc: await accRoot((await this.ctx.storage.get<AccRecord>(ACC_KEY))!) };
     });
   }
+
+  private async runPromotion(schedule: PromotionSchedule): Promise<void> {
+    const next = Object.entries(schedule).sort(([, a], [, b]) => a.due - b.due)[0];
+    if (!next || next[1].due > Date.now()) {
+      await this.ctx.storage.transaction(async txn => {
+        await schedulePromotions(txn, await txn.get<PromotionSchedule>(PROMOTIONS) ?? {});
+      });
+      return;
+    }
+    const [delta] = next;
+    const key = "promotion:" + delta;
+    const { expires, attempts } = await this.ctx.storage.transaction(async txn => {
+      const pending = await txn.get<PromotionSchedule>(PROMOTIONS) ?? {};
+      const scheduled = pending[delta];
+      if (!scheduled) return { expires: 0, attempts: 0 };
+      if (scheduled.expires !== undefined) return { expires: scheduled.expires, attempts: scheduled.attempts };
+      const expires = Date.now() + PROMOTION_TTL;
+      scheduled.expires = expires;
+      await txn.put(PROMOTIONS, pending);
+      return { expires, attempts: scheduled.attempts };
+    });
+    const job = expires > Date.now() ? await this.ctx.storage.get<Promotion>(key) : undefined;
+    const retry = job ? await this.promote(job, expires) : false;
+    const delay = PROMOTION_RETRY * 2 ** attempts;
+    await this.ctx.storage.transaction(async txn => {
+      const pending = await txn.get<PromotionSchedule>(PROMOTIONS) ?? {};
+      if (retry && attempts + 1 < MAX_ATTEMPTS && Date.now() + delay < expires) {
+        pending[delta] = { due: Date.now() + delay, expires, attempts: attempts + 1 };
+      } else {
+        delete pending[delta];
+        await txn.delete(key);
+      }
+      if (Object.keys(pending).length) await txn.put(PROMOTIONS, pending);
+      else await txn.delete(PROMOTIONS);
+      await schedulePromotions(txn, pending);
+    });
+  }
+
+  private async promote(job: Promotion, expires: number): Promise<boolean> {
+    try {
+      const checked = await this.env.VERIFIER.fetch("https://verifier.invalid/check", {
+        method: "POST", body: JSON.stringify(job),
+      });
+      if (!checked.ok) return checked.status !== 422;
+      if (Date.now() < expires) await store(this.env).dahJoin(job.id, job.claims, job.delta);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  async portJoin(edge: PortEdge): Promise<PortResult> {
+    return this.serial("port", async () => {
+      const key = portId(edge);
+      const storage = this.ctx.storage;
+      const current = await storage.list<PortEdge>({ prefix: "port:" });
+      const edges = new Map([...current].map(([stored, value]) => [stored.slice("port:".length), value]));
+      edges.set(key, edge);
+      const pin = this.env.PORT_PINS?.[edge.iface];
+      const pins = new Map<string, Uint8Array>();
+      if (typeof pin === "string" && /^(?:[0-9a-f]{2})*$/.test(pin)) pins.set(edge.iface, unhex(pin));
+      const levels = new Map<string, Uint8Array>();
+      for (const id of edges.keys()) {
+        const raw = this.env.PORT_LEVELS?.[id];
+        if (typeof raw === "string" && /^(?:[0-9a-f]{2})*$/.test(raw)) levels.set(id, unhex(raw));
+      }
+      try {
+        const { head } = joinCut([...edges.values()], levels, pins);
+        if (!current.has("port:" + key)) await storage.put("port:" + key, edge);
+        return { root: head, edge: key };
+      } catch (e) {
+        if (e instanceof PortRefusal) return { code: e.code };
+        throw e;
+      }
+    });
+  }
+
+  async dahJoin(id: string, claims: Claim[], expected?: string): Promise<JoinResult> {
+    if (!isId(id)) return { code: "bad_id" };
+    if (claims.length > MAX_CLAIMS) return { code: "too_large" };
+    return this.serial("locus:" + id, async () => {
+      const current = await this.locus(id);
+      const prior = current?.claims ?? [];
+      const code = await checkClaims(id, claims, prior);
+      if (code) return { code };
+      try {
+        const previous = project(prior);
+        const vertexKeys = new Set(previous.vertices.map(v => vid(v)));
+        const edgeKeys = new Set(previous.edges.map(e => eid(e)));
+        const candidate = project(claims);
+        if (expected !== undefined && expected !== root(candidate)) return { code: "root_mismatch" };
+        join(previous, candidate);
+        const delta = {
+          vertices: candidate.vertices.filter(v => !vertexKeys.has(vid(v))),
+          edges: candidate.edges.filter(e => !edgeKeys.has(eid(e))),
+        };
+        const joined = step(previous, delta);
+        const next = unionClaims(prior, claims);
+        if (delta.vertices.length || delta.edges.length) {
+          const page: Locus = { claims: next, root: joined.nextRoot };
+          await this.ctx.storage.put({
+            ["locus:" + id]: { format: "git/1", ...page } satisfies StoredPage,
+            ...(!current ? { ["idx:" + id]: 1 } : {}),
+            updated: new Date().toISOString().slice(0, 10),
+          });
+          this.cacheLocus(id, Promise.resolve(page));
+          this.indexCache.clear();
+          this.syncIndex = undefined;
+        }
+        return { root: joined.nextRoot, previous: joined.previousRoot, delta: joined.deltaRoot, step: joined.bytes, count: next.length };
+      } catch (e) {
+        if (e instanceof GitRefusal) return { code: e.code };
+        throw e;
+      }
+    });
+  }
+
+  async dahSummary() {
+    const genome = await this.genome();
+    const graph = project(Object.values(genome.loci).flatMap(locus => locus.claims));
+    return { format: "git/1", root: root(graph), vertices: graph.vertices.length, edges: graph.edges.length,
+      max_rank: graph.vertices.length ? 1 : 0 };
+  }
+}
+
+async function schedulePromotions(txn: DurableObjectTransaction, schedule: PromotionSchedule) {
+  const due = Object.values(schedule).map(job => job.due);
+  if (due.length) await txn.setAlarm(Math.min(...due));
+  else await txn.deleteAlarm();
 }
 
 export function store(env: Env): DurableObjectStub<Store> {
   return env.STORE.get(env.STORE.idFromName("genome"));
+}
+
+export function challengeStore(env: Env, id: string): DurableObjectStub<Store> {
+  return env.STORE.get(env.STORE.idFromName(scopeOf(id)));
+}
+
+export function promotionStore(env: Env): DurableObjectStub<Store> {
+  return env.STORE.get(env.STORE.idFromName(PROMOTIONS));
+}
+
+export function portStore(env: Env, id: string, iface: string): DurableObjectStub<Store> {
+  return env.STORE.get(env.STORE.idFromName("port:" + id + ":" + iface));
 }

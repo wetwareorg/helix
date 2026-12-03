@@ -2,51 +2,351 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Helix msg/1 request",
   "oneOf": [
-    { "$ref": "#/$defs/message" },
+    {
+      "$ref": "#/$defs/message"
+    },
     {
       "type": "array",
-      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/message"
+      },
       "maxItems": 32,
-      "items": { "$ref": "#/$defs/message" },
-      "contains": { "$ref": "#/$defs/edit" },
+      "minItems": 1,
+      "contains": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "append"
+          }
+        },
+        "required": ["type"]
+      },
       "minContains": 0,
       "maxContains": 4
     }
   ],
   "$defs": {
-    "message": { "oneOf": [{ "$ref": "#/$defs/want" }, { "$ref": "#/$defs/edit" }] },
-    "id": {
-      "type": "string",
-      "pattern": "^(?:(?:hgnc|chebi|pmid):[1-9][0-9]*|ensembl:ENS[GT][0-9]{11}|uniprot:(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})|pdb:[1-9][A-Z0-9]{3}|ppr:PPR[1-9][0-9]*|dna:[0-9a-f]{32})$",
-      "allOf": [{ "pattern": "^[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}$" }]
-    },
-    "root": { "type": "string", "pattern": "^[0-9a-f]{64}$", "minLength": 64, "maxLength": 64 },
-    "want": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["helix", "type", "id"],
-      "properties": {
-        "helix": { "const": "msg/1" },
-        "type": { "const": "want" },
-        "id": { "$ref": "#/$defs/id" },
-        "have": { "$ref": "#/$defs/root" },
-        "at": { "$ref": "#/$defs/root" },
-        "limit": { "type": "integer", "minimum": 1, "maximum": 32, "default": 32 }
-      }
-    },
-    "edit": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["helix", "type", "id"],
-      "properties": {
-        "helix": { "const": "msg/1" },
-        "type": { "const": "edit" },
-        "id": { "$ref": "#/$defs/id" },
-        "payment": {
-          "description": "The helix x402 v2 PaymentPayload, as an object or base64-encoded JSON.",
-          "oneOf": [{ "type": "object" }, { "type": "string", "contentEncoding": "base64", "contentMediaType": "application/json" }]
+    "message": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "helix": {
+              "const": "msg/1"
+            },
+            "type": {
+              "const": "want"
+            },
+            "id": {
+              "type": "string"
+            },
+            "root": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "at": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "after": {
+              "type": "string",
+              "pattern": "^[ev]:[0-9a-f]{64}$"
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            },
+            "branch": {
+              "type": "string",
+              "pattern": "^[ev]:[01]{0,256}$"
+            }
+          },
+          "required": [
+            "helix",
+            "type",
+            "id"
+          ],
+          "additionalProperties": false,
+          "dependentRequired": {
+            "after": [
+              "at"
+            ],
+            "branch": [
+              "at"
+            ]
+          },
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "branch"
+                ]
+              },
+              "then": {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "after"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "root"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "limit"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "if": { "properties": { "id": { "const": "index" } } },
+              "then": {
+                "properties": {
+                  "after": { "type": "string", "pattern": "^v:[0-9a-f]{64}$" },
+                  "branch": { "type": "string", "pattern": "^v:[01]{0,256}$" }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": {
+              "const": "msg/1"
+            },
+            "type": {
+              "const": "challenge"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "helix",
+            "type",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": {
+              "const": "msg/1"
+            },
+            "type": {
+              "const": "append"
+            },
+            "id": {
+              "type": "string"
+            },
+            "claims": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/claim"
+              },
+              "maxItems": 32,
+              "minItems": 1
+            },
+            "stamp": {
+              "$ref": "#/$defs/stamp"
+            },
+            "delta": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "helix",
+            "type",
+            "id",
+            "claims",
+            "stamp"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": { "const": "msg/1" },
+            "type": { "const": "append" },
+            "id": { "type": "string" },
+            "edge": { "$ref": "#/$defs/portEdge" },
+            "stamp": { "$ref": "#/$defs/stamp" }
+          },
+          "required": ["helix", "type", "id", "edge", "stamp"],
+          "additionalProperties": false
         }
-      }
+      ]
+    },
+    "stamp": {
+      "type": "object",
+      "properties": {
+        "scope": { "type": "string", "pattern": "^[a-z0-9_.:/-]{1,64}$" },
+        "payload": { "$ref": "#/$defs/hash" },
+        "challenge": { "$ref": "#/$defs/hash" },
+        "counter": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+        "bits": { "type": "integer", "minimum": 0, "maximum": 255 }
+      },
+      "required": ["scope", "payload", "challenge", "counter", "bits"],
+      "additionalProperties": false
+    },
+    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "portEdge": {
+      "type": "object",
+      "properties": {
+        "src": { "$ref": "#/$defs/hash" },
+        "dst": { "$ref": "#/$defs/hash" },
+        "out": { "$ref": "#/$defs/hash" },
+        "iface": { "$ref": "#/$defs/hash" },
+        "combine": { "type": "integer", "enum": [0, 1, 2, 3] }
+      },
+      "required": ["src", "dst", "out", "iface", "combine"],
+      "additionalProperties": false
+    },
+    "claim": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "predicate": {
+          "type": "string"
+        },
+        "object": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "cid": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cid"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "lit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "lit"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "strand": {
+          "enum": [
+            "template",
+            "scratch"
+          ]
+        },
+        "pin": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "string"
+                },
+                "release": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "field": {
+                  "type": "string"
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "source",
+                "release",
+                "url",
+                "field",
+                "digest"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "read": {
+          "enum": [
+            "unread",
+            "metadata-only",
+            "abstract-read",
+            "fulltext-claim-checked",
+            "second-read",
+            "human-oracle"
+          ]
+        },
+        "attest": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "reader": {
+                "type": "string"
+              },
+              "read": {
+                "type": "string"
+              },
+              "sig": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "reader",
+              "read",
+              "sig"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "subject",
+        "predicate",
+        "object",
+        "strand",
+        "pin",
+        "read"
+      ],
+      "additionalProperties": false
     }
   }
 }

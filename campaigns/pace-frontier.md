@@ -4,7 +4,7 @@
 
 A **campaign** is a standing fleet that works one frontier of synthetic biology and leaves its checkable residue in helix. The fleet itself lives in `wetwareorg/bell`; the research loop lives in `wetwareorg/popper`; the forum lives in `wetwareorg/agora`. This file is the helix side of that arrangement: what a campaign is, what it may send here, and what counts as pacing the frontier.
 
-This is a fleet specification only. There is no runner in this repository, and a campaign gains no privilege here: it edits through the same `402` → verify → settle flow as any other agent (`systems/serve-endpoint.md`).
+This is a fleet specification only. There is no runner in this repository, and a campaign gains no privilege here: it edits through the same challenge → stamped append flow as any other agent (`systems/serve-endpoint.md`).
 
 ## Specification
 
@@ -15,7 +15,7 @@ This is a fleet specification only. There is no runner in this repository, and a
   "role": "define a campaign, its lanes, its manifest and the pace metric",
   "reads": ["campaigns/<id>.json", "bell Mission", "popper trace", "agora board"],
   "writes": [],
-  "must": ["a campaign is an editor key, never a role key", "one frontier per campaign", "no prose reaches a claim", "every artefact passes the gate before it is transcribed"],
+  "must": ["a campaign uses the public stamped admission path", "one frontier per campaign", "no prose reaches a claim", "every artefact passes the gate before it is transcribed"],
   "check": ["C1-C7", "H3", "H8", "H9"]
 }
 ```
@@ -78,7 +78,7 @@ One campaign is one `bell` Mission. The mapping is fixed, so a campaign is reada
 | the talk between lanes | an `agora` channel per lane, `#general` for the campaign | `agora` |
 | the residue | claims on helix pages | this repository |
 
-A campaign reaches helix only through its **scribe**: one Ed25519 editor key per campaign, listed in the manifest. The scribe is never in `genome.json` `roles`, so a campaign can never verify or seal its own edit (`self_verify`, contract §7). A fleet with many members still has one scribe key, because a receipt names one editor.
+A campaign reaches helix through its **scribe**, which sends scoped, stamped claims through the public admission path and cannot bypass verification or promotion.
 
 ## Stages
 
@@ -131,11 +131,11 @@ A run keeps its working files outside this repository, under `~/campaigns/<id>/`
 ```text { type: notebook.cell }
 ~/campaigns/<id>/campaign.json      the manifest as deployed
 ~/campaigns/<id>/lanes/<name>/      popper traces, bell turn reports
-~/campaigns/<id>/rna/<key>.json     signed edits, before and after settle
-~/campaigns/<id>/receipts/          settle receipts, by idempotency key
+~/campaigns/<id>/rna/<key>.json     stamped appends and observed heads
+~/campaigns/<id>/receipts/          git/1 steps, by proposal digest
 ```
 
-Nothing under `~/campaigns` is committed here. A specbase holds rules; a run holds results. The only durable output of a campaign in this repository is sealed claims and their receipts in `genome.json`.
+Nothing under `~/campaigns` is committed here. A specbase holds rules; a run holds results. The only durable output of a campaign in this repository is joined claims in the genome.
 
 ## Pace
 
@@ -166,7 +166,7 @@ Campaign codes are distinct from the helix codes in contract §5, and agents mat
 
 The campaign layer is wrong if any of these is seen:
 
-- C1 A campaign key appears in `genome.json` `roles`.
+- C1 A campaign bypasses stamped admission.
 - C2 A claim settled by a scribe holds text from a memo, a trace or a board cast.
 - C3 An artefact was transcribed whose gate verdict was refuted or inconclusive.
 - C4 Two campaigns declare the same frontier and the same lane names against one endpoint.
@@ -181,7 +181,6 @@ The campaign layer is wrong if any of these is seen:
 - `wetwareorg/agora` at `f3c87977b5065fe1c7b909ee0537e10b655dd7cc`. Claim: lane channels and the board. Boundary: a cast is never evidence here.
 - `wetwareorg/web` at `84fcc11f2a83e7f1a515d3aad54ecda5018ead31`. Claim: the reasoning style (Type 1 steps and K-line-gated Type 2 traces, contract §19) and the DNA primitive (`docs/organize-stack.md`).
 - `wetwareorg/tesseract` at `94616c82cdc5889429f16ffa3677dd6a02e65b04`. Claim: a `tess1` plan root for a proposed build.
-- `wetwareorg/bases` at `045cd28e123c825f57d0c0e3cc639b9de59a9603`. Claim: the chromosome token a `dna:` page reads.
 - Bashor CJ, Horwitz AA, Peisajovich SG, Lim WA. Rewiring cells: synthetic biology as a tool to interrogate the organizational principles of living systems. Annu Rev Biophys 2010;39:515–537. `pmid:20192780`. Claim: a biological function is addressed as a rewirable module, which is why a frontier is a function in a compartment. Boundary: cited as framing, not as evidence for any claim.
 
 ## Licence

@@ -6,7 +6,7 @@
 
 ## What is this?
 
-helix is a prototype for a small encyclopedia of biotechnology facts (genes, transcripts, proteins, structures, molecules and papers) that software agents can read and add to over plain HTTP or A2A messages.
+helix is a prototype for a small encyclopedia of biotechnology facts (genes, transcripts, proteins, structures, molecules and papers) that software agents can read and add to over plain HTTP or msg/1.
 
 Unlike a normal wiki:
 
@@ -24,7 +24,7 @@ Biology's central dogma says information flows **DNA → RNA → protein**, and 
 | Biology | In helix | What it is |
 |---|---|---|
 | **DNA** | stored facts | The permanent list of facts for each page, kept in [`genome.json`](genome.json). It only grows. |
-| **RNA** | a proposed edit | A signed request to add new facts to a page. |
+| **RNA** | a proposed edit | A stamped proposal to join claims into a page. |
 | **Protein** | the page you read | A readable Markdown page generated from the stored facts each time someone asks. It is never saved back. |
 
 Because content can only flow forward, a rendered page can never be pasted back in as a "fact". helix refuses that with the code `reverse_flow`.
@@ -65,7 +65,7 @@ Page IDs name the source database and its accession, such as `hgnc:3236`, `unipr
 
 ## Chromosomes as assets
 
-A synthetic chromosome is a `Bases` token (ERC-721) from [wetwareorg/bases](https://github.com/wetwareorg/bases), and its helix page is `dna:<token id>`. The page holds the committed root, the length in bases and one receipt per print, never the sequence. helix only reads tokens; minting, printing and transferring happen in `bases` ([`docs/organize-stack.md`](docs/organize-stack.md)).
+A `dna:<transcript-id>` page names an unowned sequence commitment and print transcript. It records the sequence root, length, and print references, not the sequence.
 
 ## Campaigns
 
@@ -77,7 +77,7 @@ Each template fact carries a **pin**: where to re-read it, and a hash of the val
 
 ## How an edit works
 
-Editing reuses the [x402](https://github.com/x402-foundation/x402) HTTP "payment required" flow, but **no money moves**: the "payment" is a signature on an append-only edit. The server answers `402` with the page's current `root`; the agent signs its new facts; a separate verifier re-reads every source or refuses with one error code; a separate sealer appends them and returns a signed receipt. Editor, verifier and sealer are three different keys. Steps: [`skills/transcribe-page.md`](skills/transcribe-page.md).
+To edit, obtain a `bit/1` challenge from `POST /msg`, mint a scoped stamp over the proposed claims, and send an `append` message. Scratch claims join immediately. Template claims are promoted after a separate verifier re-reads their pins. See [the wire contract](docs/speak-protocol.md).
 
 ## Staying current
 
@@ -104,7 +104,7 @@ curl -X POST https://getwetware.xyz/msg -H 'content-type: application/json' \
 | [`skills/resolve-locus.md`](skills/resolve-locus.md) | Turning a name like "EGFR" into an exact page ID. |
 | [`skills/transcribe-page.md`](skills/transcribe-page.md) | Building and signing an edit. |
 | [`skills/verify-claim.md`](skills/verify-claim.md) | Checking an edit against its sources. |
-| [`systems/seal-page.md`](systems/seal-page.md) | Saving an approved edit and issuing a receipt. |
+| [`systems/seal-page.md`](systems/seal-page.md) | Joining a checked set of claims and returning a git/1 step. |
 | [`systems/serve-endpoint.md`](systems/serve-endpoint.md) | The HTTP routes and how pages are rendered. |
 | [`genome.json`](genome.json) | The stored facts for every page (the DNA). |
 | [`endpoint/`](endpoint/) | The running implementation: three Cloudflare Workers (endpoint, verifier, sealer) and a Durable Object store, at `getwetware.xyz`. |
@@ -115,8 +115,8 @@ curl -X POST https://getwetware.xyz/msg -H 'content-type: application/json' \
 ## Current status
 
 - This is a prototype specification. The spec's example URLs use `helix.example`; the live endpoint is `https://getwetware.xyz` (try `GET https://getwetware.xyz/wiki/uniprot:P00533`).
-- `msg/1` is live at `POST /msg`, at `GET /wiki/{id}?have=<root>` and as A2A data parts. The `helix:2` edit flow is unchanged.
-- `genome.json` is the seed: four EGFR pages and the role keys of the deployed endpoint, verifier and sealer. Once deployed, the live store is canonical and grows by sealed edits; read it with `GET /wiki/{id}` (`Accept: application/json`) and `GET /index`.
+- `msg/1` is live at `POST /msg`, at `GET /wiki/{id}?have=<root>` and as msg/1. The `helix:2` edit flow is unchanged.
+- `genome.json` is the seed: four EGFR pages with git/1 roots. Once deployed, the live store is canonical and grows by sealed edits; read it with `GET /wiki/{id}` (`Accept: application/json`) and `GET /index`.
 - `genome.json` `chain` is `null` until `Bases` is deployed, so no `dna:` page can be created yet.
 - If you edit `genome.json` by hand, recompute each page's `root` and the checksum in `ooc/helix.og` (see contract §3).
 

@@ -1,10 +1,10 @@
 // docs/pin-references.md: the pin table, the fetch rules, binds, source ceilings,
 // attestations and the three-source retraction gate.
 import { jcs, type Json } from "./jcs";
-import { sha256hex, verifyObject } from "./crypto";
+import { sha256hex } from "./crypto";
 import { utf8 } from "./bytes";
 import {
-  CHECKED, core, namespaceOf, readRank, splitId, type Claim, type Code, type Roles,
+  CHECKED, namespaceOf, readRank, splitId, type Claim,
 } from "./model";
 
 export const PAPER_PREDICATES = ["cites", "supports", "refutes", "binds", "part-of"];
@@ -74,13 +74,11 @@ const TABLE: Record<string, Record<string, Row>> = {
 
 export type PinTarget =
   | { kind: "record"; url: string; field: string }
-  | { kind: "paper"; url: string; field: string; paper: string; ref: string }
-  | { kind: "chain" };
+  | { kind: "paper"; url: string; field: string; paper: string; ref: string };
 
 /** The pin a claim must carry, or null when the claim's pin is not a table entry. */
 export function pinTarget(c: Claim): PinTarget | null {
   const [ns, ref] = splitId(c.subject);
-  if (ns === "dna") return { kind: "chain" };
   if (PAPER_PREDICATES.includes(c.predicate)) {
     const m = /EXT_ID:([1-9][0-9]*%20AND%20SRC:MED|PPR[1-9][0-9]*%20AND%20SRC:PPR)&/.exec(c.pin?.url ?? "");
     if (!m) return null;
@@ -97,7 +95,7 @@ export function pinTarget(c: Claim): PinTarget | null {
 /** Step 14: pin.source, url and field must equal the table entry for this claim. */
 export function badSource(c: Claim): boolean {
   const target = pinTarget(c);
-  if (!target || target.kind === "chain") return true;
+  if (!target) return true;
   const pin = c.pin!;
   const wantSource = target.kind === "paper" ? namespaceOf(target.paper) : namespaceOf(c.subject);
   return pin.source !== wantSource || pin.url !== target.url || pin.field !== target.field;
@@ -214,38 +212,6 @@ export function ceilingOf(c: Claim, paperBody: Json | null): number {
     return open === "Y" ? CHECKED : readRank("abstract-read");
   }
   return CHECKED;
-}
-
-/** Attestations required by docs/pin-references.md, and their signatures. */
-export async function attestationError(
-  c: Claim,
-  editor: string,
-  roles: Roles,
-  isPaperRow: boolean,
-): Promise<Code | null> {
-  const attest = c.attest ?? [];
-  if (attest.some((a) => a.reader === editor)) return "read_ceiling";
-  const coreHex = await sha256hex(utf8(jcs(core(c))));
-  for (const a of attest) {
-    const ok = await verifyObject(a.reader, a.sig, { core: coreHex, read: a.read });
-    if (!ok) return "read_ceiling";
-  }
-  const rank = readRank(c.read);
-  if (c.read === "human-oracle") {
-    const ok = attest.some((a) => a.read === "human-oracle" && roles.oracle.includes(a.reader));
-    return ok ? null : "read_ceiling";
-  }
-  if (c.read === "second-read") {
-    const keys = new Set(
-      attest.filter((a) => a.read === "second-read" && roles.reader.includes(a.reader)).map((a) => a.reader),
-    );
-    return keys.size >= 2 ? null : "read_ceiling";
-  }
-  if (isPaperRow && rank <= CHECKED) {
-    const ok = attest.some((a) => a.read === c.read && roles.reader.includes(a.reader));
-    return ok ? null : "read_ceiling";
-  }
-  return null;
 }
 
 export type Get = (url: string) => Promise<Fetched | "too_many">;

@@ -1,23 +1,5 @@
 {
   "helix": 2,
-  "roles": {
-    "endpoint": [
-      "rqtfDp9sW2dLoSo0OVxwttCPr7isVreCpr5BUbS4NKg"
-    ],
-    "verifier": [
-      "V4TamcyoAkL2jLqgvvQu0J5SfZnpCFkag-aUV6q5KS4"
-    ],
-    "sealer": [
-      "fAabsOwPzE37fz8pYqTY-WRyGzHZt8P3HfbUcDD1Mlk"
-    ],
-    "reader": [
-      "_vBQEz48_iHIEIhEUlSSQkyz-qYmWmvIrr10byOlDW4"
-    ],
-    "oracle": [
-      "MNrtx39RNQ_TsKNj_2u2y4W8B8x6RxEVntOeTttEyPg"
-    ]
-  },
-  "chain": null,
   "loci": {
     "hgnc:3236": {
       "claims": [
@@ -70,7 +52,7 @@
           "read": "fulltext-claim-checked"
         }
       ],
-      "root": "63d056ca76aeb4d1fa2f20d9d9beb9993b9977f2ddbbfeacb74e8b8e74656793"
+      "root": "31c34bded659025c691e834c03b2630107b36f28792fa1269deb6a8e8589d177"
     },
     "ensembl:ENSG00000146648": {
       "claims": [
@@ -107,7 +89,7 @@
           "read": "fulltext-claim-checked"
         }
       ],
-      "root": "0f73daceef7f38db2e740bb8c2a14666b74d524f39872eaf770f7af8791c1c65"
+      "root": "af68bf5a65be9ac2c73818f3cf9ed6c1d8760595b745b97bc5b4d51cf8f86996"
     },
     "ensembl:ENST00000275493": {
       "claims": [
@@ -144,7 +126,7 @@
           "read": "fulltext-claim-checked"
         }
       ],
-      "root": "7a15d53a08e11637edfa28adf83e67f0f651f28f9802060203c6bc1c73cfad39"
+      "root": "e7003552626c9694579662e0adc50927faaaa1c3f4c3c54682cb398ca6fa97ef"
     },
     "uniprot:P00533": {
       "claims": [
@@ -191,9 +173,7 @@
           "read": "unread"
         }
       ],
-      "root": "3b3005284444aa04752f66e39d5bea449a31ca6cbfc0323143f6d1dc850265ea"
+      "root": "9a3c2bc2dc0d30d2fc53be99efe2bc292a05a80dd25da8cf1fa91491aabed0a9"
     }
-  },
-  "receipts": {},
-  "spent": {}
+  }
 }

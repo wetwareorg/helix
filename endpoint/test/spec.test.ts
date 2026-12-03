@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { jcs } from "../src/lib/jcs";
-import { cid, claimShapeError, predicateError, rootEmpty, rootOf, type Claim } from "../src/lib/model";
+import { cid, claimShapeError, predicateError, type Claim } from "../src/lib/model";
+import { locusRoot } from "../src/lib/claim-git";
+import { EMPTY, root } from "../src/lib/git";
 import { classify, render } from "../src/lib/render";
 import { buildIndex } from "../src/lib/og";
 import { sha256hex } from "../src/lib/crypto";
@@ -29,13 +31,14 @@ describe("JCS (RFC 8785)", () => {
 });
 
 describe("contract §3 algebra", () => {
-  it("root(empty) matches systems/seal-page.md", async () => {
-    expect(await rootEmpty()).toBe("9e870b27ebdb0df84bcb5d4391a72e17b5eccfb75af047d179523fd285672799");
+  it("binds the empty graph", () => {
+    expect(locusRoot([])).toBe(root(EMPTY));
   });
 
-  it("folds every root in genome.json", async () => {
+  it("verifies every git/1 root in genome.json independent of claim order", () => {
     for (const [id, locus] of Object.entries(GENOME_SEED.loci)) {
-      expect(await rootOf(locus.claims), id).toBe(locus.root);
+      expect(locusRoot(locus.claims), id).toBe(locus.root);
+      expect(locusRoot([...locus.claims].reverse()), id).toBe(locus.root);
     }
   });
 

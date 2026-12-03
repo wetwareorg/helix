@@ -1,64 +1,8 @@
-# `organize-stack` — where helix sits over the DNA primitive
+# `organize-stack` — sequence and transcript commitments
 
-`type: resource.map` · `spec: agent.map` · subordinate to `docs/follow-agent-contract.md`, which governs on any conflict.
+`type: resource.map` · subordinate to [the helix contract](follow-agent-contract.md).
 
-Across wetwareorg, DNA means one object: a single sequence over `ACGT`, defined by `wetwareorg/web` (`dna.md`, contract §13). helix is the top layer of the stack. It writes claims about chromosomes and stores no sequence. This file says what reaches helix from each layer below and what it is called here.
-
-## Specification
-
-```json { type: notebook.cell }
-{
-  "id": "docs/organize-stack.md",
-  "type": "resource.map",
-  "role": "place helix in the wetware stack and name each value that reaches a page",
-  "reads": ["wetwareorg/web contract §13", "genome.json chain"],
-  "writes": [],
-  "must": ["no base on any page", "sequence-root is a chain root", "reach a chromosome by token id, never by root comparison"],
-  "check": ["H-stack"]
-}
-```
-
-## Graph
-
-- ← [follow-agent-contract.md](follow-agent-contract.md)
-- → [pin-references.md](pin-references.md)
-- ← [speak-protocol.md](speak-protocol.md)
-
-## Hierarchy
-
-```text { type: notebook.cell }
-wetwareorg
-  tesseract   .tess   build plan          -> plan root           (scratch, via the dna: page subject)
-  web         .dna    sequence, primitive -> sequence root       (never reaches helix)
-              pool1   arr<oligo>          -> reads of a print
-              loop1   read-back loop      -> head, printed receipt
-              .web    shallow network     -> web root            (not a dna: value)
-  bases       token   chromosome, ERC-721 -> token id, root, length, head
-  helix       page    dna:<token id>      -> locus root          (this repository)
-```
-
-| From | Value | On a `dna:` page |
-|---|---|---|
-| `bases` | token id | the page ID `dna:<token id>` |
-| `bases` | `root` = `sha256(salt \|\| ascii(seq))`, the **chain root** | `sequence-root`, fixed at mint |
-| `bases` | length in bases | `length`, fixed at mint |
-| `bases` + `web` loop1 | `Polymerized` receipt = loop head | `printed` |
-| `tesseract` | plan root, over a target sequence root | scratch `plan` claim on the page subject (owned by the tesseract change) |
-
-Current ownership is queried directly from `Bases`; helix does not snapshot transfer-sensitive state.
-
-## Rules
-
-web's S3 (one name per value) and S4 (no bases outside sequence files) hold here and are stated only in web's contract §13. A claim whose value holds a base is refused like any free text (contract §1).
-
-- **`sequence-root` is a chain root.** It is the salted Bases `root`, not web's unsalted sequence root `sha256(ascii(seq))`. The two never compare equal. A tesseract target, a loop header and a pool file name the unsalted sequence root; they reach a page by its token id, and only someone holding the salt can show they name the page's sequence.
-- **Pin, never vendor.** web, bases and tesseract are cited by repository and commit (`docs/pin-references.md`); none of their files are copied here.
-
-## Falsification
-
-- A page, a claim or `genome.json` holds a run of bases.
-- A reader accepts `sha256(ascii(seq))` as a `dna:` page's `sequence-root`, or a `sequence-root` as a web root.
-
-## Licence
-
-MIT, see `LICENSE`.
+- **web** defines the sequence data and the interfaces between deep heads.
+- **tesseract** may produce a plan for a sequence; a plan claim stays on helix's scratch strand.
+- **helix** indexes claims, an unowned sequence commitment and print references. A `dna:` id identifies a transcript, not a person or a transferable object. The sequence itself is outside the wiki.
+- **catalog** specifies the `git/1` graph, `bit/1` stamp and flat `port/1` formats. See [the pinned revision](../critic/vectors/CATALOG.md).

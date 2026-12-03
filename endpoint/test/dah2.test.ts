@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import VECTORS from "../../critic/vectors/dah-2.json";
 import {
-  buildDah, claimsToDah, dahRoot, dahRootStream, edgeId, emptyDah, encodeOx, joinDah, Sha256, verifyCriticReceipt, vertexId,
+  buildDah, claimsToDah, dahRoot, dahRootStream, edgeId, emptyDah, encodeOx, joinDah, Sha256, vertexId,
 } from "../src/lib/dah";
 import { cid, HEX64 } from "../src/lib/model";
 import { GENOME_SEED } from "../src/generated/static";
@@ -57,7 +57,7 @@ describe("helix: 2 join-semilattice::DAH (%og-dah/1)", () => {
     expect(root).not.toBe(hm.not_pairwise.pairwise_root);
   });
 
-  it("is not O_prof-saturated and refuses cycles/empty sets/unpinned vkeys", async () => {
+  it("is not O_prof-saturated and refuses cycles/empty sets", async () => {
     const z = "0".repeat(64);
     const ab = await buildDah({ vertices: [{ id: "ab", rank: 0, payload_hash: z }], edges: [] });
     const ba = await buildDah({ vertices: [{ id: "ba", rank: 0, payload_hash: z }], edges: [] });
@@ -88,9 +88,6 @@ describe("helix: 2 join-semilattice::DAH (%og-dah/1)", () => {
     expect(noSrc).toEqual({ ok: false, code: "empty_sources" });
 
     const oxHex = VECTORS.join_transition.ox_hex;
-    const vkey = "a".repeat(64);
-    expect(verifyCriticReceipt({ vkey, ox_hex: oxHex, proof_digest: z }, oxHex, [])).toBe("invalid_vkey");
-    expect(verifyCriticReceipt({ vkey, ox_hex: oxHex, proof_digest: z }, oxHex, [vkey])).toBeNull();
   });
 
   it("projects Helix claims with valid 32-byte cid hashes that round-trip through buildDah", async () => {

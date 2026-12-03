@@ -1,16 +1,17 @@
 // The helix data model: IDs (contract §0), the three molecules (§1), the algebra (§3)
 // and the predicate table (§3). Codes are the contract's §5 refusal codes.
-import { jcs, type Json } from "./jcs";
-import { digestHex, isKey, isSignature, sha256hex } from "./crypto";
-import { utf8 } from "./bytes";
+import type { Json } from "./jcs";
+import { digestHex, isKey, isSignature } from "./crypto";
 
 export type Code =
-  | "bad_envelope" | "expired" | "bad_id" | "unknown_locus" | "replay" | "stale_parent"
-  | "overwrite" | "empty" | "no_label" | "duplicate" | "bad_predicate" | "reverse_flow"
+  | "bad_envelope" | "expired" | "bad_id" | "unknown_locus"
+  | "empty" | "no_label" | "duplicate" | "bad_predicate" | "reverse_flow"
   | "bad_claim" | "too_large" | "bad_source" | "unsafe" | "unpinned" | "hash_drift"
-  | "evidence_mismatch" | "read_ceiling" | "retracted" | "self_verify" | "no_role" | "unavailable"
+  | "evidence_mismatch" | "read_ceiling" | "retracted" | "unavailable"
   | "rank_violation" | "empty_sources" | "empty_targets" | "unknown_vertex" | "unsorted_or_dup"
-  | "bad_version" | "root_mismatch" | "invalid_vkey" | "invalid_proof" | "unknown_root";
+  | "bad_version" | "root_mismatch" | "invalid_proof" | "unknown_root"
+  | "rank_mismatch" | "collision" | "bad_stamp" | "weak_stamp" | "stamp_mismatch" | "stale_challenge"
+  | "combine_conflict" | "no_head" | "mismatch" | "bad_head" | "promotion_full";
 
 export const READS = [
   "unread", "metadata-only", "abstract-read", "fulltext-claim-checked", "second-read", "human-oracle",
@@ -39,8 +40,7 @@ export const HEX64 = /^[0-9a-f]{64}$/;
 export function isId(s: unknown): s is string {
   if (typeof s !== "string" || !ID_SHAPE.test(s)) return false;
   const [ns, ref] = splitId(s);
-  const pattern = NAMESPACES[ns];
-  return pattern !== undefined && pattern.test(ref);
+  return Object.hasOwn(NAMESPACES, ns) && NAMESPACES[ns].test(ref);
 }
 
 export function splitId(id: string): [string, string] {
@@ -65,29 +65,10 @@ export type Claim = {
   attest?: Attestation[];
 };
 export type Locus = { claims: Claim[]; root: string };
-export type Roles = {
-  endpoint: string[]; verifier: string[]; sealer: string[]; reader: string[]; oracle: string[];
-};
-export type Chain = { network: string; contract: string; rpc: string } | null;
-export type Receipt = {
-  rna: string; id: string; root: string; editor: string; verifier: string; sealer: string; at: string;
-};
-export type Genome = {
-  helix: 2;
-  roles: Roles;
-  chain: Chain;
-  loci: Record<string, Locus>;
-  receipts: Record<string, { rna: string; response: Json }>;
-  spent: Record<string, string>;
-};
-export type Rna = {
-  id: string; editor: string; parent: string; append: Claim[];
-  key: string; nonce: string; expires: string;
-};
+export type Genome = { helix: 2; loci: Record<string, Locus> };
 
 const CLAIM_FIELDS = ["subject", "predicate", "object", "strand", "pin", "read", "attest"];
 const PIN_FIELDS = ["source", "release", "url", "field", "digest"];
-const RNA_FIELDS = ["id", "editor", "parent", "append", "key", "nonce", "expires"];
 const ATTEST_FIELDS = ["reader", "read", "sig"];
 
 type Rule = {
@@ -180,8 +161,8 @@ export function claimShapeError(c: unknown): Code | null {
 
 /** §3 predicate table: predicate, object kind and literal. */
 export function predicateError(c: Claim): Code | null {
+  if (!Object.hasOwn(PREDICATES, c.predicate)) return "bad_predicate";
   const rule = PREDICATES[c.predicate];
-  if (!rule) return "bad_predicate";
   if (rule.strand && c.strand !== rule.strand) return "bad_predicate";
   if (rule.dnaOnly && namespaceOf(c.subject) !== "dna") return "bad_predicate";
   if (rule.kind === "id") {
@@ -214,27 +195,6 @@ export async function chash(c: Claim): Promise<string> {
   return digestHex(c as unknown as Json);
 }
 
-export const ROOT_EMPTY_INPUT = "helix/1";
-
-export async function rootEmpty(): Promise<string> {
-  return sha256hex(utf8(ROOT_EMPTY_INPUT));
-}
-
-/** root(w · c) = hex(sha256(root(w) || chash(c))), the two hex strings joined as UTF-8. */
-export async function foldRoot(root: string, c: Claim): Promise<string> {
-  return sha256hex(utf8(root + (await chash(c))));
-}
-
-export async function rootOf(claims: Claim[]): Promise<string> {
-  let root = await rootEmpty();
-  for (const c of claims) root = await foldRoot(root, c);
-  return root;
-}
-
-export function jcsBytes(x: Json): Uint8Array {
-  return utf8(jcs(x));
-}
-
 export const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 
 /** An unparseable time (e.g. month 99) counts as expired, never as forever. */
@@ -244,21 +204,3 @@ export function isExpired(iso: string, now = Date.now()): boolean {
 }
 
 /** §1 RNA shape. */
-export function rnaShapeOk(rna: unknown): rna is Rna {
-  if (!isObject(rna)) return false;
-  const keys = Object.keys(rna);
-  if (keys.length !== RNA_FIELDS.length || !RNA_FIELDS.every((k) => keys.includes(k))) return false;
-  return (
-    typeof rna.id === "string" &&
-    isKey(rna.editor) &&
-    typeof rna.parent === "string" && HEX64.test(rna.parent) &&
-    Array.isArray(rna.append) &&
-    typeof rna.key === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(rna.key) &&
-    typeof rna.nonce === "string" && /^[0-9a-f]{64}$/.test(rna.nonce) &&
-    typeof rna.expires === "string" && TIME.test(rna.expires)
-  );
-}
-
-export function emptyGenomeRoles(): Roles {
-  return { endpoint: [], verifier: [], sealer: [], reader: [], oracle: [] };
-}

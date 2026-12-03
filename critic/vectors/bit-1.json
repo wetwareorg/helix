@@ -1,0 +1,61 @@
+{
+  "challenge": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+  "format": "bit/1",
+  "minted": [
+    {
+      "bits": 0,
+      "ok": true,
+      "stamp": {
+        "bits": 0,
+        "challenge": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+        "counter": 0,
+        "payload": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "scope": "edge.demo"
+      },
+      "work": "a1a106924f7a4a758b2d5dfff0596d725856c29b2eb89b3d2a4693e88ba00f80"
+    },
+    {
+      "bits": 8,
+      "ok": true,
+      "stamp": {
+        "bits": 8,
+        "challenge": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+        "counter": 844,
+        "payload": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "scope": "edge.demo"
+      },
+      "work": "00eba77a053cbc2acf6fe71cc5f96a296f930ccadaf2e7dc4f2d05c4a0aef3c1"
+    },
+    {
+      "bits": 12,
+      "ok": true,
+      "stamp": {
+        "bits": 12,
+        "challenge": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+        "counter": 5645,
+        "payload": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "scope": "edge.demo"
+      },
+      "work": "000342be85415b4e08fe21a25f3481c0d82e52b6bffb96d2d1252dd39698bbd0"
+    }
+  ],
+  "payload": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "refusals": [
+    {
+      "case": "bad_stamp",
+      "code": "bad_stamp"
+    },
+    {
+      "case": "weak_stamp",
+      "code": "weak_stamp"
+    },
+    {
+      "case": "stamp_mismatch",
+      "code": "stamp_mismatch"
+    },
+    {
+      "case": "stale_challenge",
+      "code": "stale_challenge"
+    }
+  ]
+}

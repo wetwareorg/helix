@@ -1,90 +1,94 @@
-# `speak-protocol` — helix as messages (`msg/1`)
+# `speak-protocol` — msg/1 between helix mirrors
 
-`type: resource.protocol` · `spec: agent.protocol` · subordinate to `docs/follow-agent-contract.md`, which governs on any conflict.
+Read [the contract](follow-agent-contract.md) first. The byte contracts are
+[`git/1`, `bit/1`, and `port/1` at the pinned catalog revision](../critic/vectors/CATALOG.md).
 
-A page is the transcript of its edits (contract §1), so a reader that names the root it holds needs only the claims after it. `msg/1` adds no stored field and proves no sender.
+## Transport and schemas
 
-## Specification
+Discover the protocol with `GET /msg` or `GET /.well-known/agent-card.json`.
+Send JSON to `POST /msg`. Every request and reply has `helix: "msg/1"`, a `type`, and
+a page `id` (null for a refusal without a page). The
+[request](../endpoint/src/msg-request.schema.json) and [reply](../endpoint/src/msg-reply.schema.json)
+schemas are closed. A batch of up to 32 requests has at most four appends.
+Requests in a batch are processed in order.
+No field carries sender-supplied shallow-net weights or levels.
 
-```json { type: notebook.cell }
-{
-  "id": "docs/speak-protocol.md",
-  "type": "resource.protocol",
-  "role": "define msg/1 messages, their laws and bindings",
-  "reads": ["docs/follow-agent-contract.md", "genome.json"],
-  "writes": [],
-  "must": ["send only claims after the held root", "refuse an unknown root, never guess", "check the message, not the messenger", "keep the helix:2 x402 wire"],
-  "check": ["M1-M5"]
-}
-```
+| Request | Fields beyond the common fields | Reply |
+| --- | --- | --- |
+| `want` | optional `root`, `at`, `after`, `limit` (1–32), `branch` | `have`, `branch`, `same`, or `refuse` |
+| `challenge` | none | `challenge { scope, challenge, expires, bits }` |
+| `append` | `claims`, `stamp`, optional `delta` | `joined`, `pending`, or `refuse` |
+| `append` | a flat `edge` instead of `claims`, and `stamp` | `port` or `refuse` |
 
-## Graph
+## Page heads and validation
 
-- ← [follow-agent-contract.md](follow-agent-contract.md)
-- → [../systems/serve-endpoint.md](../systems/serve-endpoint.md)
-- → [organize-stack.md](organize-stack.md)
+A `want.root` advertises a locally held head. An equal head can return `same`;
+a different head does not imply either peer's claims come first. A `have` names
+its page head, both trie roots, and a sorted page of graph keys with sibling paths.
+Keys are tagged `e:` or `v:`. Claim vertices carry the corresponding claim record.
+When `next` is not null, set `after=next` and `at` to the advertised head.
+If the head changes before the final page, the receiver must discard the incomplete
+snapshot and retry. A partial list of valid paths is not a complete set: recompute
+the root of the full received graph and verify its claim projection before union.
 
-## Messages
+A receiver can instead request a compressed trie branch with a pinned `at` head and a path such as `v:010` or `e:` for the edge root. It checks child digests against the expected branch hash, or checks a leaf against its expected digest. If a subtree root already exists locally, its leaves need not travel. The reference client uses this frontier traversal and still recomputes the final remote graph and projection before union.
 
-JSON objects with `"helix": "msg/1"`, a `type` and a page `id`. `Root` is contract §3.
+P17: compare at least two independently operated mirrors or paths. A `same`
+reply from just one mirror cannot establish that there is nothing to learn. If
+another path presents a different valid head, verify its graph before taking the
+union. Different origins in the reference client are necessary, not proof of
+independent operators. Revalidate previously unseen template evidence at the
+receiving mirror before promotion.
 
-```text { type: notebook.cell }
-want   { id, have?: Root, at?: Root, limit?: 1..32 }
-                                         -> have { id, from, root, count, claims, content: "data", more, at?: Root }
-                                          | same { id, root, count } | refuse { id, code }
-edit   { id }                             -> offer { id, parent, count, nonce, expires, x402 }
-edit   { id, payment }                    -> have from the RNA's parent, with settle | refuse { id, code }
-[ msg, ... ]  (1 to 32; at most 4 edits)   -> [ reply, ... ] in order
-```
+## Aggregate index slices
 
-`have` defaults to `root(empty)`, `at` to the current root, and `limit` to 32 claims. When `more` is true, the returned `root` and `count` describe the prefix reached by this response and `at` names the pinned target revision. Continue with `have` set to that `root` and `at` unchanged. `content: "data"` labels the claim payload without requiring an HTTP header.
+Use `want` with `id: "index"` to discover changed pages before syncing their
+claims. The aggregate is a git/1 graph with no edges and one vertex per page:
+`{ id: "index:<page ID>", rank: 0, payload: <page head> }`. Use the same
+bounded pagination or pinned `v:` branch requests as for page heads. The
+reference client, `reconcileIndex`, skips matching subtrees and checks
+independent mirrors for changed vertex slices. Advertised heads are discovery
+only; use page-level reconciliation to verify and join the actual claims.
 
-Refusals are contract §5 codes. `bad_version` means no `"helix": "msg/1"`; an unknown message field or invalid limit is `bad_envelope`. An oversized batch is refused whole, before any edits. A refused signed edit returns its refusal code without creating a replacement offer. To request another offer, send `edit` without `payment`. A successful signed edit returns the delta to the settled root and the original signed x402 `SettleResponse` in `settle` (the decoded value of the `PAYMENT-RESPONSE` header on the wiki transport).
+## Open-edge admission
 
-Normative JSON Schema (Draft 2020-12): [requests](../endpoint/src/msg-request.schema.json) and [replies](../endpoint/src/msg-reply.schema.json). The schemas describe the wire shape; signatures, pins and prefix roots still require the checks below. x402 objects retain their independent extension rules.
+Request a challenge for the page. The stamp scope is `append:<lowercase page ID>`
+and its payload is BLAKE3-256 of RFC 8785 canonical JSON
+`["helix-append/1", id, claims]`. Mint the first counter whose work meets the
+challenge's minimum. Challenges expire and are consumed once after valid work.
+Issuance is anonymous and has no shared quota. Each page scope keeps at most
+1,024 outstanding challenges for 60 seconds, evicting the oldest on overflow.
+Hashcash limits append admission; any per-client throttling is a deployment-time edge policy.
+The optional `delta` binds the full graph projection of the request, not a
+required parent head. A joined reply returns the actual missing delta root and
+a 108-byte step. Template submissions are `pending` until their claims are visible
+through a read; a pending response is not proof of promotion. On an existing page,
+valid scratch claims in a mixed submission join before template verification.
+The pending reply follows a durable outbox write. The outbox holds at most
+128 pending jobs. At capacity, a template-only submission is refused with
+`promotion_full`; a mixed submission with committed scratch returns `joined`
+for the scratch and `promotion: "promotion_full"` for the unqueued template. An alarm
+retries unavailable authority paths with one-, two-, and four-minute backoff,
+then drops the job. The 15-minute TTL starts at the first verification attempt,
+not while the job waits in the queue. A definite refusal does
+not promote the template.
 
-## Laws
+## Flat ports
 
-| # | Law |
-|---|---|
-| M1 | `have` from `root(p)` carries `s` with `root(p · s)` equal to the returned `root`. |
-| M2 | Successive `have` deltas from `p` through `q` to `w` carry the same claims as the full interval from `p` to `w`. |
-| M3 | `have = root(w)` is answered by `same`. |
-| M4 | A `have` or `at` that is not a prefix root, or a `have` after `at`, is refused with `unknown_root`. |
-| M5 | `at = r` bounds the answer to the prefix whose root is `r`. If paginated, following its `at` and `root` reaches exactly `r`. |
+Send `append` with `edge: { src, dst, out, iface, combine }` and a page-scoped
+stamp whose payload is the catalog port/1 edge ID. The receiver unions valid
+edges for the `(id, iface)` cut and returns `port { result: { edge, root } }`
+with the edge ID and joined head, or a refusal. Incompatible combines or a
+multi-edge `none`/`id` cut produce no new head. Refused edges are not stored.
 
-## Bindings
+The private sealer uses receiver-configured JSON maps `PORT_PINS` (interface
+digest to hex bytes) and `PORT_LEVELS` (edge ID to hex replayed levels).
+Neither levels nor weights travel in the request or reply.
 
-| Binding | Form |
-|---|---|
-| HTTP (canonical) | `POST /msg` with JSON; `GET /msg` for discovery and schema URLs. `GET /wiki/{id}?have=&at=&limit=` also carries `want`. No agent framework or version header required. |
-| A2A v1.0 | `SendMessage` carries one message or a msg/1 batch in a data part and returns the reply in a data part; Agent Card skill `speak`. JSON-RPC batches are limited to 16 calls and 4 edits total, including nested msg/1 batches. Errors use the A2A JSON-RPC codes and messages without optional vendor-specific details. |
+## Migration
 
-## Receiver
-
-Fold `claims` onto `from` and compare to `root`. On a mismatch, send `want` again. Re-read the pin of every template claim you act on (`skills/verify-claim.md`).
-
-A deterministic client can use ordinary JSON and HTTP: `GET /msg`, load the advertised schemas, then `POST` a `want` with `limit: 1` and no `A2A-Version`. Verify each page root before asking for the next page using the returned `root` and `at`. Repeat with the final root to get `same`. The endpoint's net-communication Vitest suite exercises this flow without a model.
-
-Under P = NP (WET-169) roots are names and signatures can be forged. These two checks are what bind, not the sender: P17 in [`research/wiki-comms-protocol/`](../research/wiki-comms-protocol/wiki-comms-protocol.md).
-
-## Indications
-
-- Re-checking pages you hold, or acting on a page at a fixed revision.
-
-## Contraindications
-
-- Proving who sent a message.
-
-## Citations
-
-- A2A Protocol v1.0.1, Linux Foundation. Claim: `SendMessage`, data parts and Agent Card skills.
-- x402 v2, `x402-foundation/x402` at `ad9a38fdd1800641d17fc73a947156471265fef2`. Claim: the edit envelope, unchanged.
-
-## Falsification
-
-- A reply that breaks M1–M5.
-
-## Licence
-
-MIT, see `LICENSE`.
+Writers must replace the old signed headers and direct wiki edits with
+`challenge` → `append`. Readers must discard prefix cursors and fetch a new
+git/1 head. Mirrors re-project existing stored claims on read; no old root can
+be used as a git/1 root. The frozen `%og-dah/1` critic format remains available
+for historical vectors, not the live write path.

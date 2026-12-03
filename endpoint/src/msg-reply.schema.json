@@ -2,130 +2,649 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Helix msg/1 reply",
   "oneOf": [
-    { "$ref": "#/$defs/reply" },
-    { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/reply" } }
+    {
+      "$ref": "#/$defs/message"
+    },
+    {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/message"
+      },
+      "maxItems": 32,
+      "minItems": 1
+    }
   ],
   "$defs": {
-    "reply": {
-      "oneOf": [{ "$ref": "#/$defs/have" }, { "$ref": "#/$defs/same" }, { "$ref": "#/$defs/refuse" }, { "$ref": "#/$defs/offer" }]
-    },
-    "id": { "type": "string", "pattern": "^[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}$" },
-    "root": { "type": "string", "pattern": "^[0-9a-f]{64}$", "minLength": 64, "maxLength": 64 },
-    "count": { "type": "integer", "minimum": 0 },
-    "read": { "enum": ["unread", "metadata-only", "abstract-read", "fulltext-claim-checked", "second-read", "human-oracle"] },
-    "pin": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["source", "release", "url", "field", "digest"],
-      "properties": {
-        "source": { "type": "string" }, "release": { "type": "string" }, "url": { "type": "string" },
-        "field": { "type": "string" }, "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
-      }
-    },
-    "attestation": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["reader", "read", "sig"],
-      "properties": {
-        "reader": { "type": "string", "pattern": "^[-_A-Za-z0-9]{43}$" },
-        "read": { "$ref": "#/$defs/read" },
-        "sig": { "type": "string", "pattern": "^[-_A-Za-z0-9]{86}$" }
-      }
+    "message": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "helix": {
+              "const": "msg/1"
+            },
+            "type": {
+              "const": "have"
+            },
+            "id": {
+              "type": "string"
+            },
+            "root": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "vertices": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "edges": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "keys": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/entry"
+              },
+              "maxItems": 32
+            },
+            "next": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[ev]:[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "helix",
+            "type",
+            "id",
+            "root",
+            "vertices",
+            "edges",
+            "keys",
+            "next"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": {
+              "const": "msg/1"
+            },
+            "type": {
+              "const": "same"
+            },
+            "id": {
+              "type": "string"
+            },
+            "root": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "helix",
+            "type",
+            "id",
+            "root"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": {
+              "const": "msg/1"
+            },
+            "type": {
+              "const": "refuse"
+            },
+            "id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "code": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "helix",
+            "type",
+            "id",
+            "code"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": {
+              "const": "msg/1"
+            },
+            "type": {
+              "const": "challenge"
+            },
+            "id": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "challenge": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "bits": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "expires": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "helix",
+            "type",
+            "id",
+            "scope",
+            "challenge",
+            "bits",
+            "expires"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": {
+              "const": "msg/1"
+            },
+            "type": {
+              "const": "joined"
+            },
+            "id": {
+              "type": "string"
+            },
+            "promotion": { "const": "promotion_full" },
+            "result": {
+              "type": "object",
+              "properties": {
+                "root": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "previous": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "delta": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "step": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{216}$"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "root",
+                "previous",
+                "delta",
+                "step",
+                "count"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "helix",
+            "type",
+            "id",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": {
+              "const": "msg/1"
+            },
+            "type": {
+              "const": "pending"
+            },
+            "id": {
+              "type": "string"
+            },
+            "delta": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "helix",
+            "type",
+            "id",
+            "delta"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": {
+              "const": "msg/1"
+            },
+            "type": {
+              "const": "branch"
+            },
+            "id": {
+              "type": "string"
+            },
+            "root": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "branch": {
+              "type": "string",
+              "pattern": "^[ev]:[01]{0,256}$"
+            },
+            "left": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "right": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "helix",
+            "type",
+            "id",
+            "root",
+            "branch",
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": {
+              "const": "msg/1"
+            },
+            "type": {
+              "const": "branch"
+            },
+            "id": {
+              "type": "string"
+            },
+            "root": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "branch": {
+              "type": "string",
+              "pattern": "^[ev]:[01]{0,256}$"
+            },
+            "entry": {
+              "$ref": "#/$defs/entry"
+            }
+          },
+          "required": [
+            "helix",
+            "type",
+            "id",
+            "root",
+            "branch",
+            "entry"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": { "const": "msg/1" },
+            "type": { "const": "port" },
+            "id": { "type": "string" },
+            "result": {
+              "type": "object",
+              "properties": {
+                "root": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "edge": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+              },
+              "required": ["root", "edge"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["helix", "type", "id", "result"],
+          "additionalProperties": false
+        }
+      ]
     },
     "claim": {
       "type": "object",
-      "additionalProperties": false,
-      "required": ["subject", "predicate", "object", "strand", "pin", "read"],
       "properties": {
-        "subject": { "$ref": "#/$defs/id" },
-        "predicate": { "type": "string" },
-        "object": {
-          "type": "object",
-          "minProperties": 1,
-          "maxProperties": 1,
-          "additionalProperties": false,
-          "properties": {
-            "id": { "$ref": "#/$defs/id" },
-            "cid": { "type": "string", "pattern": "^cid:[0-9a-f]{64}$" },
-            "lit": { "type": "string" }
-          }
+        "subject": {
+          "type": "string"
         },
-        "strand": { "enum": ["template", "scratch"] },
-        "pin": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/pin" }] },
-        "read": { "$ref": "#/$defs/read" },
-        "attest": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/attestation" } }
-      }
-    },
-    "settle": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["success", "transaction", "network", "payer", "extensions"],
-      "properties": {
-        "success": { "const": true },
-        "transaction": { "$ref": "#/$defs/root" },
-        "network": { "const": "helix:2" },
-        "payer": { "type": "string" },
-        "extensions": { "type": "object", "required": ["helix-receipt"] }
-      }
-    },
-    "have": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["helix", "type", "id", "from", "root", "count", "claims", "content", "more"],
-      "properties": {
-        "helix": { "const": "msg/1" },
-        "type": { "const": "have" },
-        "id": { "$ref": "#/$defs/id" },
-        "from": { "$ref": "#/$defs/root" },
-        "root": { "$ref": "#/$defs/root" },
-        "count": { "$ref": "#/$defs/count" },
-        "claims": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/claim" } },
-        "content": { "const": "data" },
-        "more": { "type": "boolean" },
-        "at": { "$ref": "#/$defs/root" },
-        "settle": { "$ref": "#/$defs/settle" }
+        "predicate": {
+          "type": "string"
+        },
+        "object": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "cid": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cid"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "lit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "lit"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "strand": {
+          "enum": [
+            "template",
+            "scratch"
+          ]
+        },
+        "pin": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "string"
+                },
+                "release": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "field": {
+                  "type": "string"
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "source",
+                "release",
+                "url",
+                "field",
+                "digest"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "read": {
+          "enum": [
+            "unread",
+            "metadata-only",
+            "abstract-read",
+            "fulltext-claim-checked",
+            "second-read",
+            "human-oracle"
+          ]
+        },
+        "attest": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "reader": {
+                "type": "string"
+              },
+              "read": {
+                "type": "string"
+              },
+              "sig": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "reader",
+              "read",
+              "sig"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 4
+        }
       },
-      "if": { "properties": { "more": { "const": true } } },
-      "then": { "required": ["at"], "not": { "required": ["settle"] } },
-      "else": { "not": { "required": ["at"] } }
+      "required": [
+        "subject",
+        "predicate",
+        "object",
+        "strand",
+        "pin",
+        "read"
+      ],
+      "additionalProperties": false
     },
-    "same": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["helix", "type", "id", "root", "count"],
-      "properties": {
-        "helix": { "const": "msg/1" },
-        "type": { "const": "same" },
-        "id": { "$ref": "#/$defs/id" },
-        "root": { "$ref": "#/$defs/root" },
-        "count": { "$ref": "#/$defs/count" }
-      }
-    },
-    "refuse": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["helix", "type", "id", "code"],
-      "properties": {
-        "helix": { "const": "msg/1" },
-        "type": { "const": "refuse" },
-        "id": { "type": ["string", "null"] },
-        "code": { "type": "string", "pattern": "^[a-z_]+$" }
-      }
-    },
-    "offer": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["helix", "type", "id", "parent", "count", "nonce", "expires", "x402"],
-      "properties": {
-        "helix": { "const": "msg/1" },
-        "type": { "const": "offer" },
-        "id": { "$ref": "#/$defs/id" },
-        "parent": { "$ref": "#/$defs/root" },
-        "count": { "$ref": "#/$defs/count" },
-        "nonce": { "$ref": "#/$defs/root" },
-        "expires": { "type": "string", "format": "date-time" },
-        "x402": { "type": "object" }
-      }
+    "entry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[ev]:[0-9a-f]{64}$"
+            },
+            "vertex": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "rank": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 18446744073709551615
+                },
+                "payload": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "id",
+                "rank",
+                "payload"
+              ],
+              "additionalProperties": false
+            },
+            "proof": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "side": {
+                    "enum": [
+                      0,
+                      1
+                    ]
+                  },
+                  "sibling": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "side",
+                  "sibling"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 256
+            },
+            "claim": {
+              "$ref": "#/$defs/claim"
+            }
+          },
+          "required": [
+            "key",
+            "vertex",
+            "proof"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[ev]:[0-9a-f]{64}$"
+            },
+            "edge": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "src": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "vid": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "rank": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 18446744073709551615
+                      }
+                    },
+                    "required": [
+                      "vid",
+                      "rank"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "tgt": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "vid": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "rank": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 18446744073709551615
+                      }
+                    },
+                    "required": [
+                      "vid",
+                      "rank"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "proof": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "label",
+                "src",
+                "tgt",
+                "proof"
+              ],
+              "additionalProperties": false
+            },
+            "proof": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "side": {
+                    "enum": [
+                      0,
+                      1
+                    ]
+                  },
+                  "sibling": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "side",
+                  "sibling"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 256
+            }
+          },
+          "required": [
+            "key",
+            "edge",
+            "proof"
+          ],
+          "additionalProperties": false
+        }
+      ]
     }
   }
 }

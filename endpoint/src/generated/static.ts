@@ -6,24 +6,6 @@ export const DISCLAIMER = "helix is academic research material: it is not medica
 
 export const GENOME_SEED = {
   "helix": 2,
-  "roles": {
-    "endpoint": [
-      "rqtfDp9sW2dLoSo0OVxwttCPr7isVreCpr5BUbS4NKg"
-    ],
-    "verifier": [
-      "V4TamcyoAkL2jLqgvvQu0J5SfZnpCFkag-aUV6q5KS4"
-    ],
-    "sealer": [
-      "fAabsOwPzE37fz8pYqTY-WRyGzHZt8P3HfbUcDD1Mlk"
-    ],
-    "reader": [
-      "_vBQEz48_iHIEIhEUlSSQkyz-qYmWmvIrr10byOlDW4"
-    ],
-    "oracle": [
-      "MNrtx39RNQ_TsKNj_2u2y4W8B8x6RxEVntOeTttEyPg"
-    ]
-  },
-  "chain": null,
   "loci": {
     "hgnc:3236": {
       "claims": [
@@ -76,7 +58,7 @@ export const GENOME_SEED = {
           "read": "fulltext-claim-checked"
         }
       ],
-      "root": "63d056ca76aeb4d1fa2f20d9d9beb9993b9977f2ddbbfeacb74e8b8e74656793"
+      "root": "31c34bded659025c691e834c03b2630107b36f28792fa1269deb6a8e8589d177"
     },
     "ensembl:ENSG00000146648": {
       "claims": [
@@ -113,7 +95,7 @@ export const GENOME_SEED = {
           "read": "fulltext-claim-checked"
         }
       ],
-      "root": "0f73daceef7f38db2e740bb8c2a14666b74d524f39872eaf770f7af8791c1c65"
+      "root": "af68bf5a65be9ac2c73818f3cf9ed6c1d8760595b745b97bc5b4d51cf8f86996"
     },
     "ensembl:ENST00000275493": {
       "claims": [
@@ -150,7 +132,7 @@ export const GENOME_SEED = {
           "read": "fulltext-claim-checked"
         }
       ],
-      "root": "7a15d53a08e11637edfa28adf83e67f0f651f28f9802060203c6bc1c73cfad39"
+      "root": "e7003552626c9694579662e0adc50927faaaa1c3f4c3c54682cb398ca6fa97ef"
     },
     "uniprot:P00533": {
       "claims": [
@@ -197,11 +179,9 @@ export const GENOME_SEED = {
           "read": "unread"
         }
       ],
-      "root": "3b3005284444aa04752f66e39d5bea449a31ca6cbfc0323143f6d1dc850265ea"
+      "root": "9a3c2bc2dc0d30d2fc53be99efe2bc292a05a80dd25da8cf1fa91491aabed0a9"
     }
-  },
-  "receipts": {},
-  "spent": {}
+  }
 } as unknown as Genome;
 
 export const OG = {
@@ -219,14 +199,14 @@ export const OG = {
     "# id | type | scope | conf | keywords",
     "banner | meta | all | 1.00 | academic, research, oversight, banner",
     "contract | stage | all | 1.00 | ids, dna-rna-protein, dna-chromosome, printed, plan, strands, algebra, flow-laws, codes, predicates",
-    "pins | stage | all | 1.00 | pin, chain-row, ceiling, retraction-gate, no-tertiary",
+    "pins | stage | all | 1.00 | pin, ceiling, retraction-gate, no-tertiary",
     "resolve | stage | all | 1.00 | name, accession, exact, unresolved, unavailable",
-    "transcribe | stage | all | 1.00 | 402, echo, append-only, idempotency-key",
+    "transcribe | stage | all | 1.00 | bit/1, challenge, append-only, stamp",
     "verify | stage | all | 1.00 | proofread, read-only, first-failing-code",
-    "seal | stage | all | 1.00 | settle, lock, root-fold, receipt",
-    "serve | stage | all | 1.00 | http, get, post-402, render, agent-card",
-    "speak | stage | all | 1.00 | msg/1, want, have, same, delta, a2a, p-equals-np",
-    "stack | stage | all | 1.00 | wetware-stack, dna-primitive, chain-root, sequence-root, no-bases, tesseract, web, bases",
+    "seal | stage | all | 1.00 | join, git/1, root, step",
+    "serve | stage | all | 1.00 | http, get, post-msg, render, agent-card",
+    "speak | stage | all | 1.00 | msg/1, want, have, same, delta, mirrors, p-equals-np",
+    "stack | stage | all | 1.00 | wetware-stack, dna-primitive, transcript-root, sequence-root, no-bases, tesseract, web, bases",
     "campaign | stage | all | 1.00 | fleet, frontier, scribe, lanes, manifest, pace, bell, popper, agora",
     "commit | stage | all | 1.00 | gate, artefact, released, strands, no-prose, self-report"
   ],
@@ -239,12 +219,12 @@ export const OG = {
     "::node [id=contract type=stage confidence=1.00 scope=all updated=2026-11-23]\n::dense\nids|dna-rna-protein|strands|algebra|flow-laws|codes|predicates\n::end\n::full\nLoad docs/follow-agent-contract.md.\n::end\n::edges\n->[:requires] docs/follow-agent-contract.md\n->[:precedes] pins\n->[:precedes] resolve\n->[:precedes] serve\n::end\n::end",
     "::node [id=pins type=stage confidence=1.00 scope=all updated=2026-11-23]\n::dense\npin|ceiling|retraction-gate|no-tertiary\n::end\n::full\nLoad docs/pin-references.md.\n::end\n::edges\n->[:requires] docs/pin-references.md\n->[:precedes] verify\n::end\n::end",
     "::node [id=resolve type=stage confidence=1.00 scope=all updated=2026-11-23]\n::dense\nname|accession|exact|unresolved|unavailable\n::end\n::full\nLoad skills/resolve-locus.md.\n::end\n::edges\n->[:requires] skills/resolve-locus.md\n->[:precedes] transcribe\n::end\n::end",
-    "::node [id=transcribe type=stage confidence=1.00 scope=all updated=2026-11-23]\n::dense\n402|echo|append-only|idempotency-key\n::end\n::full\nLoad skills/transcribe-page.md.\n::end\n::edges\n->[:requires] skills/transcribe-page.md\n->[:precedes] verify\n::end\n::end",
+    "::node [id=transcribe type=stage confidence=1.00 scope=all updated=2026-11-23]\n::dense\nbit/1|challenge|append-only|stamp\n::end\n::full\nLoad skills/transcribe-page.md.\n::end\n::edges\n->[:requires] skills/transcribe-page.md\n->[:precedes] verify\n::end\n::end",
     "::node [id=verify type=stage confidence=1.00 scope=all updated=2026-11-23]\n::dense\nproofread|read-only|first-failing-code\n::end\n::full\nLoad skills/verify-claim.md.\n::end\n::edges\n->[:requires] skills/verify-claim.md\n->[:precedes] seal\n::end\n::end",
-    "::node [id=seal type=stage confidence=1.00 scope=all updated=2026-11-23]\n::dense\nsettle|lock|root-fold|receipt\n::end\n::full\nLoad systems/seal-page.md.\n::end\n::edges\n->[:requires] systems/seal-page.md\n->[:precedes] serve\n::end\n::end",
-    "::node [id=serve type=stage confidence=1.00 scope=all updated=2026-11-23]\n::dense\nhttp|get|post-402|render|agent-card\n::end\n::full\nLoad systems/serve-endpoint.md.\n::end\n::edges\n->[:requires] systems/serve-endpoint.md\n->[:precedes] stop\n::end\n::end",
-    "::node [id=stack type=stage confidence=1.00 scope=all updated=2026-11-26]\n::dense\nprimitive=web:dna.md|sequence-root=bases-root=sha256(salt32||seq)|!=sha256(seq)|reach-by-token-id|no-bases\n::end\n::full\nLoad docs/organize-stack.md.\n::end\n::edges\n->[:requires] docs/organize-stack.md\n->[:requires] contract\n::end\n::end",
-    "::node [id=campaign type=stage confidence=1.00 scope=all updated=2026-11-28]\n::dense\nfleet=bell-mission|frontier=function+compartment+exemplar-pmid|scribe=editor-key-never-role|pace=sealed-template-claims(refutes x2)|run-state=~/campaigns\n::end\n::full\nLoad campaigns/pace-frontier.md.\n::end\n::edges\n->[:requires] campaigns/pace-frontier.md\n->[:requires] contract\n->[:precedes] commit\n::end\n::end",
+    "::node [id=seal type=stage confidence=1.00 scope=all updated=2026-11-23]\n::dense\njoin|git/1|root|step\n::end\n::full\nLoad systems/seal-page.md.\n::end\n::edges\n->[:requires] systems/seal-page.md\n->[:precedes] serve\n::end\n::end",
+    "::node [id=serve type=stage confidence=1.00 scope=all updated=2026-11-23]\n::dense\nhttp|get|post-msg|render|agent-card\n::end\n::full\nLoad systems/serve-endpoint.md.\n::end\n::edges\n->[:requires] systems/serve-endpoint.md\n->[:precedes] stop\n::end\n::end",
+    "::node [id=stack type=stage confidence=1.00 scope=all updated=2026-11-26]\n::dense\nprimitive=web:dna.md|git/1|unowned-transcript\n::end\n::full\nLoad docs/organize-stack.md.\n::end\n::edges\n->[:requires] docs/organize-stack.md\n->[:requires] contract\n::end\n::end",
+    "::node [id=campaign type=stage confidence=1.00 scope=all updated=2026-11-28]\n::dense\nfleet=bell-mission|frontier=function+compartment+exemplar-pmid|scribe=stamped-proposals|pace=sealed-template-claims(refutes x2)|run-state=~/campaigns\n::end\n::full\nLoad campaigns/pace-frontier.md.\n::end\n::edges\n->[:requires] campaigns/pace-frontier.md\n->[:requires] contract\n->[:precedes] commit\n::end\n::end",
     "::node [id=commit type=stage confidence=1.00 scope=all updated=2026-11-28]\n::dense\ngate=needed+predicted+corroborated+pinnable|released-only|template=cites,supports,refutes,chain-rows|scratch=plan|trace-is-never-a-pin\n::end\n::full\nLoad campaigns/commit-artefact.md.\n::end\n::edges\n->[:requires] campaigns/commit-artefact.md\n->[:requires] pins\n->[:precedes] transcribe\n::end\n::end",
     "::node [id=speak type=stage confidence=1.00 scope=all updated=2026-12-03]\n::dense\nmsg/1|want|have|same|refuse|edit|offer|check-not-messenger\n::end\n::full\nLoad docs/speak-protocol.md.\n::end\n::edges\n->[:requires] docs/speak-protocol.md\n->[:requires] contract\n::end\n::end"
   ],
