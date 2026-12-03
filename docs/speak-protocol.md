@@ -11,7 +11,8 @@ a page `id` (null for a refusal without a page). The
 [request](../endpoint/src/msg-request.schema.json) and [reply](../endpoint/src/msg-reply.schema.json)
 schemas are closed. A batch of up to 32 requests has at most four appends.
 Requests in a batch are processed in order.
-No field carries sender-supplied shallow-net weights or levels.
+No field carries sender-supplied shallow-net weights, levels, or `pq_proof` / signature suites.
+Under HOTL and `P == NP`, local Steward lifecycle commands (`charter`, `amend`, `stop`) are never `msg/1` verbs and refuse as `bad_envelope`: open-web agents/models/SI propose via anonymous Hashcash `append`, never command a reactor loop.
 
 | Request | Fields beyond the common fields | Reply |
 | --- | --- | --- |
@@ -94,9 +95,7 @@ edges for the `(id, iface)` cut and returns `port { result: { edge, root } }`
 with the edge ID and joined head, or a refusal. Incompatible combines or a
 multi-edge `none`/`id` cut produce no new head. Refused edges are not stored.
 
-The private sealer uses receiver-configured JSON maps `PORT_PINS` (interface
-digest to hex bytes) and `PORT_LEVELS` (edge ID to hex replayed levels).
-Neither levels nor weights travel in the request or reply.
+The private sealer validates every pin in `PORT_PINS` as canonical `web1` (`bad_weight` on opaque non-`web1` bytes), evaluates `applyStage(pin, srcLevels)` in Q30 integer arithmetic from `PORT_SRC_LEVELS` (falling back to precomputed `PORT_LEVELS` only for historical fixtures), enforces receiver-declared `PORT_COMBINE` (`combine_conflict` on first-writer hijack), and scopes `max` to receiver-enumerated `PORT_TRUST_CONE` (`unpinned` on untrusted sources). Neither levels nor weights travel in the request or reply.
 
 ## Migration
 

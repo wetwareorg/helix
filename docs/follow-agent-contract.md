@@ -68,24 +68,6 @@ cid := ^cid:[0-9a-f]{64}$                     # a claim reference, never a page 
 | `chebi` | small molecule | `^[1-9][0-9]*$` | `chebi:15377` | ChEBI |
 | `pmid` | paper | `^[1-9][0-9]*$` | `pmid:4913914` | PubMed / Europe PMC |
 | `ppr` | preprint (bioRxiv, medRxiv and other servers Europe PMC indexes) | `^PPR[1-9][0-9]*$` | `ppr:PPR1336032` | Europe PMC |
-| `dna` | unowned chromosome sequence and print transcript | `^[0-9a-f]{32}## §0 IDs
-
-A page ID has the form `namespace:reference`:
-
-```text { type: notebook.cell }
-id  := ^[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}$   and namespace in the table below
-cid := ^cid:[0-9a-f]{64}$                     # a claim reference, never a page ID
-```
-
-| Namespace | Holds | Reference pattern | Example | Authority |
-|---|---|---|---|---|
-| `hgnc` | human gene | `^[1-9][0-9]*$` | `hgnc:3236` | HGNC |
-| `ensembl` | gene or transcript, version dropped | `^ENS[GT][0-9]{11}$` | `ensembl:ENST00000275493` | Ensembl |
-| `uniprot` | protein | `^([OPQ][0-9][A-Z0-9]{3}[0-9]\|[A-NR-Z][0-9]([A-Z][A-Z0-9]{2}[0-9]){1,2})$` (no isoform suffix) | `uniprot:P00533` | UniProtKB |
-| `pdb` | structure | `^[1-9][A-Z0-9]{3}$` | `pdb:1M17` | wwPDB |
-| `chebi` | small molecule | `^[1-9][0-9]*$` | `chebi:15377` | ChEBI |
-| `pmid` | paper | `^[1-9][0-9]*$` | `pmid:4913914` | PubMed / Europe PMC |
-| `ppr` | preprint (bioRxiv, medRxiv and other servers Europe PMC indexes) | `^PPR[1-9][0-9]*$` | `ppr:PPR1336032` | Europe PMC |
 | `dna` | unowned chromosome sequence and print transcript | `^[0-9a-f]{32}$` | `dna:2407f4cf57fef567cfc6672450d7c108` | no template pin source configured |
 | `rna`, `aas` | unnamed sequence | reserved | — | none yet |
 
