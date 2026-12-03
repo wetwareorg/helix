@@ -3,10 +3,10 @@
 // the genome and holds neither the verifier nor the sealer key.
 import { DISCLAIMER } from "./generated/static";
 import { hex } from "./lib/bytes";
-import { digest, importSecret, sha256hex, verifyRaw } from "./lib/crypto";
+import { digest, importSecret, isSignature, sha256hex, verifyRaw } from "./lib/crypto";
 import { utf8 } from "./lib/bytes";
 import { signRaw } from "./lib/crypto";
-import { isId, rnaShapeOk, rootEmpty, splitId, type Code, type Locus } from "./lib/model";
+import { HEX64, isExpired, isId, rnaShapeOk, rootEmpty, splitId, type Code, type Locus } from "./lib/model";
 import { RENDERER, render } from "./lib/render";
 import { store, type Store } from "./store";
 import {
@@ -155,7 +155,7 @@ async function post(id: string, env: Env, request: Request, url: URL): Promise<R
     if (prior.response) return pageResponse(id, env, prior.response, wantsJson(request));
   }
 
-  const offer = (await db.getOffer(rna.nonce)) as Offer | null;
+  const offer = await recoverOffer(payload, env, url) ?? (await db.getOffer(rna.nonce)) as Offer | null;
   if (!offer) return refusal("expired", id, env, url);
 
   const sk = await importSecret(env.HELIX_SK);
@@ -255,8 +255,12 @@ async function offerResponse(id: string, env: Env, url: URL, code?: Code): Promi
   const count = locus?.claims.length ?? 0;
   const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
   const expires = new Date(Date.now() + 300_000).toISOString();
-  const offer = await buildOffer(id, parent, count, nonce, expires, env, url, code);
-  await db.putOffer(nonce, offer as unknown as Record<string, unknown>, expires);
+  const info: Omit<OfferInfo, "offerSig"> = {
+    id, parent, count, endpoint: env.HELIX_KEY, nonce, expires, ...(code && { refusal: code }),
+  };
+  const offer = offerBody(info, url);
+  const sk = await importSecret(env.HELIX_SK);
+  offer.extensions["helix-page"].info.offerSig = await signRaw(sk, await digest(offer as unknown as Json));
   const body = offer;
   return new Response(JSON.stringify(body), {
     status: 402,
@@ -267,29 +271,32 @@ async function offerResponse(id: string, env: Env, url: URL, code?: Code): Promi
   });
 }
 
-async function buildOffer(
-  id: string,
-  parent: string,
-  count: number,
-  nonce: string,
-  expires: string,
-  env: Env,
-  url: URL,
-  code?: Code,
-): Promise<Offer> {
+async function recoverOffer(payload: PaymentPayload, env: Env, url: URL): Promise<Offer | null> {
+  const rna = payload.payload.rna;
+  const echo = (payload.extensions as { "helix-page"?: { info?: Partial<OfferInfo> } } | null)?.["helix-page"]?.info;
+  if (!echo || echo.id !== rna.id || echo.endpoint !== env.HELIX_KEY || echo.nonce !== rna.nonce ||
+    typeof echo.parent !== "string" || !HEX64.test(echo.parent) ||
+    typeof echo.expires !== "string" || isExpired(echo.expires) ||
+    typeof echo.count !== "number" || !Number.isSafeInteger(echo.count) || echo.count < 0 ||
+    !isSignature(echo.offerSig) || (echo.refusal !== undefined && typeof echo.refusal !== "string")) {
+    return null;
+  }
+  const offer = offerBody({
+    id: echo.id, parent: echo.parent, count: echo.count, endpoint: echo.endpoint, nonce: echo.nonce,
+    expires: echo.expires, ...(echo.refusal !== undefined && { refusal: echo.refusal }),
+  }, url);
+  if (!(await verifyRaw(echo.endpoint, echo.offerSig, await digest(offer as unknown as Json)))) return null;
+  offer.extensions["helix-page"].info.offerSig = echo.offerSig;
+  return offer;
+}
+
+function offerBody(info: Omit<OfferInfo, "offerSig">, url: URL): Offer {
+  const { id } = info;
   const [ns, ref] = splitId(id);
   const tag = ns === "ensembl" ? (ref.startsWith("ENSG") ? "gene" : "transcript") : TAGS[ns];
-  const info: Omit<OfferInfo, "offerSig"> = {
-    id,
-    parent,
-    count,
-    endpoint: env.HELIX_KEY,
-    nonce,
-    expires,
-  };
   const offer = {
     x402Version: 2 as const,
-    error: code ?? "edit requires a signed append-only contribution",
+    error: info.refusal ?? "edit requires a signed append-only contribution",
     resource: {
       url: `${url.origin}/wiki/${id}`,
       description: id,
@@ -327,9 +334,6 @@ async function buildOffer(
       },
     },
   };
-  const sk = await importSecret(env.HELIX_SK);
-  const offerSig = await signRaw(sk, await digest(offer as unknown as Json));
-  (offer.extensions["helix-page"].info as OfferInfo).offerSig = offerSig;
   return offer as unknown as Offer;
 }
 
@@ -394,18 +398,6 @@ function agentCard(url: URL): Response {
         tags: ["wiki", "msg/1", "delta"],
         inputModes: ["application/json"],
         outputModes: ["application/json"],
-      },
-      {
-        id: "verify",
-        name: "verify",
-        description: "Verifier role only: POST /verify re-reads every pin and answers with one refusal code.",
-        tags: ["verify"],
-      },
-      {
-        id: "seal",
-        name: "seal",
-        description: "Sealer role only: POST /settle appends a verified edit and signs a receipt.",
-        tags: ["seal"],
       },
       {
         id: "attest",

@@ -1,6 +1,6 @@
 // The store: one Durable Object instance is the genome and its single lock
 // (systems/seal-page.md "one store lock"). Pages, receipts, spent nonces and
-// live offers are separate keys, so no single value has to hold the whole genome.
+// legacy offers are separate keys, so no single value has to hold the whole genome.
 import { DurableObject } from "cloudflare:workers";
 import { buildIndex } from "./lib/og";
 import { GENOME_SEED } from "./generated/static";
@@ -16,6 +16,9 @@ const DAH_PAGE = 10_000;
 const ACC_KEY = "dah:acc";
 const MIGRATE_KEYS = 5000;
 const MIGRATE_LOCI = 200;
+const SWEEP_PAGE = 128;
+const SWEEP_PREFIXES = ["offer:", "spent:"];
+const INDEX_CACHE_PAGES = 4;
 
 /**
  * The `og-dah-acc/1` accumulator over every `dah:v:`/`dah:e:` key, kept beside them. A store sealed before
@@ -208,6 +211,24 @@ export class Store extends DurableObject {
 
   /** The index, at most INDEX_PAGES pages at a time; `next` is the cursor for the rest. */
   async index(after: string | null = null): Promise<string> {
+    const cached = this.indexCache.get(after);
+    if (cached) return cached;
+    const pending = this.buildIndexPage(after);
+    if (this.indexCache.size >= INDEX_CACHE_PAGES) {
+      this.indexCache.delete(this.indexCache.keys().next().value!);
+    }
+    this.indexCache.set(after, pending);
+    try {
+      return await pending;
+    } catch (error) {
+      if (this.indexCache.get(after) === pending) this.indexCache.delete(after);
+      throw error;
+    }
+  }
+
+  private indexCache = new Map<string | null, Promise<string>>();
+
+  private async buildIndexPage(after: string | null): Promise<string> {
     await this.init();
     const { ids, more } = await this.pageIds(after, INDEX_PAGES);
     const genome = await this.genomeOf(ids);
@@ -216,33 +237,50 @@ export class Store extends DurableObject {
     return buildIndex(genome, updated, next);
   }
 
-  async putOffer(nonce: string, offer: Record<string, unknown>, expires: string): Promise<void> {
-    await this.ctx.storage.put("offer:" + nonce, { offer, expires });
-    await this.sweepAt(Date.parse(expires));
-  }
-
   /** Builds the DAH accumulator a page at a time if it is behind, then drops expired offers and spent nonces. */
   async alarm(): Promise<void> {
-    if (await this.serial(() => this.migrateStep())) {
+    await this.serial(() => this.sweep());
+  }
+
+  private async sweep(): Promise<void> {
+    if (await this.migrateStep()) {
       await this.ctx.storage.setAlarm(Date.now() + 100);
       return;
     }
     const now = Date.now();
-    let next = Infinity;
-    for (const prefix of ["offer:", "spent:"]) {
-      const rows = await this.ctx.storage.list<{ expires: string } | string>({ prefix });
-      const stale: string[] = [];
-      for (const [k, v] of rows) {
-        const at = Date.parse(typeof v === "string" ? v : v.expires);
-        if (at <= now) stale.push(k);
-        else next = Math.min(next, at);
-      }
-      for (let i = 0; i < stale.length; i += 128) await this.ctx.storage.delete(stale.slice(i, i + 128));
+    const cursor = await this.ctx.storage.get<{ group: number; after?: string; next: number | null }>("sweep");
+    const group = cursor?.group ?? 0;
+    let next = cursor?.next ?? Infinity;
+    const rows = await this.ctx.storage.list<{ expires: string } | string>({
+      prefix: SWEEP_PREFIXES[group], startAfter: cursor?.after, limit: SWEEP_PAGE,
+    });
+    const stale: string[] = [];
+    let after: string | undefined;
+    for (const [k, v] of rows) {
+      const at = Date.parse(typeof v === "string" ? v : v.expires);
+      if (at <= now) stale.push(k);
+      else if (Number.isFinite(at)) next = Math.min(next, at);
+      after = k;
     }
-    if (next !== Infinity) await this.ctx.storage.setAlarm(next + 1000);
+    if (stale.length) await this.ctx.storage.delete(stale);
+    const moreInGroup = rows.size === SWEEP_PAGE;
+    const nextGroup = moreInGroup ? group : group + 1;
+    if (nextGroup < SWEEP_PREFIXES.length) {
+      await this.ctx.storage.put("sweep", {
+        group: nextGroup, ...(moreInGroup && { after }), next: Number.isFinite(next) ? next : null,
+      });
+      await this.ctx.storage.setAlarm(now + 100);
+    } else {
+      await this.ctx.storage.delete("sweep");
+      if (next !== Infinity) await this.ctx.storage.setAlarm(Math.max(now, next + 1000));
+    }
   }
 
   private async sweepAt(at: number): Promise<void> {
+    const cursor = await this.ctx.storage.get<{ group: number; after?: string; next: number | null }>("sweep");
+    if (cursor && (cursor.next === null || at < cursor.next)) {
+      await this.ctx.storage.put("sweep", { ...cursor, next: at });
+    }
     const current = await this.ctx.storage.getAlarm();
     if (current === null || current > at + 1000) await this.ctx.storage.setAlarm(at + 1000);
   }
@@ -334,6 +372,7 @@ export class Store extends DurableObject {
       [receiptKey]: { rna: input.rnaDigest, receipt, response: input.response },
       ["spent:" + input.nonce]: input.expires,
     });
+    this.indexCache.clear();
     await this.putDahDelta(dahDelta);
     await this.ctx.storage.delete("offer:" + input.nonce);
     await this.sweepAt(Date.parse(input.expires));

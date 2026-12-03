@@ -17,9 +17,7 @@ function keywords(label: string): string {
   return label.toLowerCase() || "page";
 }
 
-async function pageNode(id: string, claims: Claim[], root: string, updated: string): Promise<string> {
-  const { counted } = await classify(claims);
-  const label = labelOf(claims, counted);
+function pageNode(id: string, claims: Claim[], root: string, updated: string, counted: boolean[], label: string): string {
   const edges: string[] = [];
   claims.forEach((c, i) => {
     if (!("id" in c.object)) return;
@@ -44,15 +42,16 @@ async function pageNode(id: string, claims: Claim[], root: string, updated: stri
 /** Rebuild the index. `updated` is the YYYY-MM-DD the genome last changed. */
 export async function buildIndex(genome: Genome, updated: string, next?: string): Promise<string> {
   const ids = Object.keys(genome.loci);
-  const indexRows = await Promise.all(
+  const pages = await Promise.all(
     ids.map(async (id) => {
       const locus = genome.loci[id];
       const { counted } = await classify(locus.claims);
-      return `${id} | page | all | 1.00 | ${keywords(labelOf(locus.claims, counted))}`;
+      const label = labelOf(locus.claims, counted);
+      return {
+        row: `${id} | page | all | 1.00 | ${keywords(label)}`,
+        node: pageNode(id, locus.claims, locus.root, updated, counted, label),
+      };
     }),
-  );
-  const nodes = await Promise.all(
-    ids.map((id) => pageNode(id, genome.loci[id].claims, genome.loci[id].root, updated)),
   );
 
   const body = [
@@ -69,12 +68,12 @@ export async function buildIndex(genome: Genome, updated: string, next?: string)
     "",
     "::index",
     ...OG.indexPre,
-    ...indexRows,
+    ...pages.map(({ row }) => row),
     ...OG.indexPost,
     "::end",
     "",
     ...OG.nodesPre.flatMap((n) => [n, ""]),
-    ...nodes.flatMap((n) => [n, ""]),
+    ...pages.flatMap(({ node }) => [node, ""]),
     ...OG.nodesPost.flatMap((n) => [n, ""]),
   ].join("\n");
 

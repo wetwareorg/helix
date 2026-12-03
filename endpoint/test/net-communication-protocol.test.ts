@@ -4,6 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 import { a2a, msgOf } from "../src/a2a";
 import { MSG, answerWant, parseMsg, speak, type Deps } from "../src/msg";
 import { foldRoot, rootEmpty, type Claim, type Locus } from "../src/lib/model";
+import { b64url } from "../src/lib/bytes";
+import { signObject } from "../src/lib/crypto";
+import { b64json, type Offer } from "../src/lib/x402";
+import type { Json } from "../src/lib/jcs";
+import sealConfig from "../wrangler.sealer.jsonc?raw";
+import verifyConfig from "../wrangler.verifier.jsonc?raw";
+import endpointConfig from "../wrangler.jsonc?raw";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -46,16 +53,122 @@ class FakeStorage {
 
 const ORIGIN = "https://getwetware.xyz";
 
-async function net() {
+async function net(overrides: Record<string, unknown> = {}) {
   const { Store } = await import("../src/store");
   const { default: handler } = await import("../src/endpoint");
-  const db = new (Store as unknown as new (ctx: unknown) => InstanceType<typeof Store>)({ storage: new FakeStorage() });
-  const env = { STORE: { idFromName: () => "genome", get: () => db }, HELIX_SK: "", HELIX_KEY: "" } as never;
+  const storage = new FakeStorage();
+  const db = new (Store as unknown as new (ctx: unknown) => InstanceType<typeof Store>)({ storage });
+  const env = { STORE: { idFromName: () => "genome", get: () => db }, HELIX_SK: "", HELIX_KEY: "", ...overrides } as never;
   const fetch = (r: Request) => handler.fetch(r, env);
   const post = async (body: unknown) =>
     (await fetch(new Request(`${ORIGIN}/msg`, { method: "POST", body: JSON.stringify(body) }))).json() as Promise<any>;
-  return { db, fetch, post };
+  return { db, fetch, post, storage };
 }
+
+async function keypair() {
+  const { publicKey, privateKey } = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]) as CryptoKeyPair;
+  return {
+    privateKey,
+    key: b64url(new Uint8Array(await crypto.subtle.exportKey("raw", publicKey))),
+    seed: b64url(new Uint8Array(await crypto.subtle.exportKey("pkcs8", privateKey)).slice(-32)),
+  };
+}
+
+async function pay(offer: Offer, editor: Awaited<ReturnType<typeof keypair>>, append: Claim[]) {
+  const info = offer.extensions["helix-page"].info;
+  const { id, parent, nonce, expires } = info;
+  const key = crypto.randomUUID();
+  const rna = { id, parent, nonce, expires, key, editor: editor.key, append };
+  return {
+    x402Version: 2, resource: offer.resource, accepted: offer.accepts[0],
+    payload: { rna, sig: await signObject(editor.privateKey, rna as unknown as Json) },
+    extensions: {
+      "helix-page": { info: { ...info, key } },
+      "payment-identifier": { info: { required: true, id: key } },
+    },
+  };
+}
+
+describe("store and worker boundaries", () => {
+  it("sweeps legacy offers and spent nonces across bounded alarm invocations", async () => {
+    const { db, storage } = await net();
+    await db.init();
+    const expired = "2000-01-01T00:00:00Z";
+    const future = "2099-01-01T00:00:00Z";
+    for (let i = 0; i < 129; i++) storage.m.set(`offer:${String(i).padStart(3, "0")}`, { expires: expired });
+    storage.m.set("spent:old", expired);
+    storage.m.set("spent:live", future);
+    const list = vi.spyOn(storage, "list");
+    await db.alarm();
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ prefix: "offer:", limit: 128 }));
+    expect(storage.m.has("offer:128")).toBe(true);
+    expect(storage.alarm).toBeLessThan(Date.now() + 1_000);
+    await db.alarm();
+    await db.alarm();
+    expect([...storage.m.keys()].filter((k) => /^(offer|spent):/.test(k))).toEqual(["spent:live"]);
+    expect(storage.alarm).toBe(Date.parse(future) + 1000);
+  });
+
+  it("reuses the built index until settle changes the genome", async () => {
+    const { db, storage } = await net();
+    const id = "hgnc:3236";
+    const locus = (await db.locus(id))!;
+    const original = await db.index();
+    const read = vi.spyOn(storage, "get");
+    expect(await db.index()).toBe(original);
+    expect(read).not.toHaveBeenCalled();
+    const claim: Claim = { subject: id, predicate: "length", object: { lit: "42" }, strand: "scratch", pin: null, read: "unread" };
+    const root = await foldRoot(locus.root, claim);
+    const at = new Date().toISOString();
+    expect(await db.settle({
+      id, parent: locus.root, nonce: "new", expires: new Date(Date.now() + 60_000).toISOString(), key: "key",
+      editor: "editor", verifier: "verifier", sealer: "sealer", rnaDigest: "rna", append: [claim],
+      receipt: { id, root, rna: "rna", editor: "editor", verifier: "verifier", sealer: "sealer", at }, response: {},
+    })).toMatchObject({ state: "sealed" });
+    expect(await db.index()).toContain(`root:${root}|claims:${locus.claims.length + 1}`);
+  });
+
+  it("reconstructs offers without writing a Store row and rejects a modified echo", async () => {
+    const [endpoint, editor] = await Promise.all([keypair(), keypair()]);
+    const verify = vi.fn(async (_: string, init: RequestInit) => {
+      const request = JSON.parse(init.body as string);
+      return Response.json({ isValid: false, invalidReason: "stale_parent", observed: request.offer });
+    });
+    const { fetch, storage } = await net({ HELIX_SK: endpoint.seed, HELIX_KEY: endpoint.key, VERIFIER: { fetch: verify } });
+    const url = `${ORIGIN}/wiki/hgnc:3236`;
+    const first = await fetch(new Request(url, { method: "POST" }));
+    expect(first.status).toBe(402);
+    const offer = await first.json() as Offer;
+    const submit = async (p: Awaited<ReturnType<typeof pay>>) =>
+      fetch(new Request(url, { method: "POST", headers: { "PAYMENT-SIGNATURE": b64json(p as unknown as Json) } }));
+    const payment = await pay(offer, editor, []);
+    const replacement = await (await submit(payment)).json() as Offer;
+    expect(JSON.parse(verify.mock.calls[0][1].body as string).offer).toEqual(offer);
+    expect(replacement.error).toBe("stale_parent");
+    await submit(await pay(replacement, editor, []));
+    expect(JSON.parse(verify.mock.calls[1][1].body as string).offer).toEqual(replacement);
+    payment.extensions["helix-page"].info.count += 1;
+    expect(await (await submit(payment)).json()).toMatchObject({ error: "expired" });
+    expect(verify).toHaveBeenCalledTimes(2);
+    expect([...storage.m.keys()].some((k) => k.startsWith("offer:"))).toBe(false);
+  });
+
+  it("exposes verifier and sealer only through endpoint service bindings", async () => {
+    const parseConfig = (raw: string) => JSON.parse(raw.replace(/^\s*\/\/.*$/gm, ""));
+    const workers = [parseConfig(verifyConfig), parseConfig(sealConfig)];
+    const route = parseConfig(endpointConfig);
+    for (const worker of workers) {
+      expect(worker).toMatchObject({ workers_dev: false, preview_urls: false });
+      expect(worker.routes).toBeUndefined();
+      expect(worker.route).toBeUndefined();
+      expect(route.services).toContainEqual(expect.objectContaining({ service: worker.name }));
+    }
+    const { fetch } = await net();
+    const card = await (await fetch(new Request(`${ORIGIN}/.well-known/agent-card.json`))).json() as { skills: { id: string }[] };
+    expect(card.skills.map(({ id }) => id)).not.toContain("verify");
+    expect(card.skills.map(({ id }) => id)).not.toContain("seal");
+  });
+});
 
 async function prefixRoots(claims: Claim[]): Promise<string[]> {
   const roots = [await rootEmpty()];
