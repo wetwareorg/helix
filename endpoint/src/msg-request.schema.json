@@ -104,6 +104,15 @@
                   ]
                 }
               }
+            },
+            {
+              "if": { "properties": { "id": { "const": "index" } } },
+              "then": {
+                "properties": {
+                  "after": { "type": "string", "pattern": "^v:[0-9a-f]{64}$" },
+                  "branch": { "type": "string", "pattern": "^v:[01]{0,256}$" }
+                }
+              }
             }
           ]
         },
@@ -148,39 +157,7 @@
               "minItems": 1
             },
             "stamp": {
-              "type": "object",
-              "properties": {
-                "scope": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9_.:/-]{1,64}$"
-                },
-                "payload": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
-                },
-                "challenge": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
-                },
-                "counter": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 18446744073709551615
-                },
-                "bits": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 255
-                }
-              },
-              "required": [
-                "scope",
-                "payload",
-                "challenge",
-                "counter",
-                "bits"
-              ],
-              "additionalProperties": false
+              "$ref": "#/$defs/stamp"
             },
             "delta": {
               "type": "string",
@@ -195,8 +172,45 @@
             "stamp"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": { "const": "msg/1" },
+            "type": { "const": "append" },
+            "id": { "type": "string" },
+            "edge": { "$ref": "#/$defs/portEdge" },
+            "stamp": { "$ref": "#/$defs/stamp" }
+          },
+          "required": ["helix", "type", "id", "edge", "stamp"],
+          "additionalProperties": false
         }
       ]
+    },
+    "stamp": {
+      "type": "object",
+      "properties": {
+        "scope": { "type": "string", "pattern": "^[a-z0-9_.:/-]{1,64}$" },
+        "payload": { "$ref": "#/$defs/hash" },
+        "challenge": { "$ref": "#/$defs/hash" },
+        "counter": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+        "bits": { "type": "integer", "minimum": 0, "maximum": 255 }
+      },
+      "required": ["scope", "payload", "challenge", "counter", "bits"],
+      "additionalProperties": false
+    },
+    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "portEdge": {
+      "type": "object",
+      "properties": {
+        "src": { "$ref": "#/$defs/hash" },
+        "dst": { "$ref": "#/$defs/hash" },
+        "out": { "$ref": "#/$defs/hash" },
+        "iface": { "$ref": "#/$defs/hash" },
+        "combine": { "type": "integer", "enum": [0, 1, 2, 3] }
+      },
+      "required": ["src", "dst", "out", "iface", "combine"],
+      "additionalProperties": false
     },
     "claim": {
       "type": "object",

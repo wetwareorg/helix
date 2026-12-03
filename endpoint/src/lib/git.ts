@@ -109,6 +109,7 @@ export type Trie = {
   root: string;
   prove(key: string): Proof | undefined;
   branch(path: string): Branch | undefined;
+  hasRoot(subroot: string): boolean;
   keysFor(subroot: string): string[] | undefined;
 };
 
@@ -150,6 +151,7 @@ export function trie(keys: readonly string[], digest: Digest = blake3): Trie {
       if (node?.key) return { key: node.key };
       if (node?.left && node.right) return { left: node.left.root, right: node.right.root };
     },
+    hasRoot: subroot => byRoot.has(subroot),
     keysFor(subroot) {
       const node = byRoot.get(subroot);
       if (!node) return;

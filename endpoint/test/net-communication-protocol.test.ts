@@ -3,6 +3,8 @@
 import { describe, expect, it, vi } from "vitest";
 import Ajv2020 from "ajv/dist/2020";
 import requestSpec from "../src/msg-request.schema.json";
+import replySpec from "../src/msg-reply.schema.json";
+import portVectors from "../../critic/vectors/port-1.json";
 import { spawnSync } from "node:child_process";
 import { URL as NodeURL } from "node:url";
 import endpoint from "../src/endpoint";
@@ -12,10 +14,12 @@ import { challengeStore, scopeOf, Store } from "../src/store";
 import { appendPayload, project } from "../src/lib/claim-git";
 import { EMPTY, eid, root, step, vid } from "../src/lib/git";
 import { mint } from "../src/lib/bit";
+import { hex } from "../src/lib/bytes";
 import type { Claim, Locus } from "../src/lib/model";
 import { pinDigest } from "../src/lib/pins";
-import { reconcile } from "../src/mirror";
-import { MSG, stamped, type Append, type Reply, type Want } from "../src/msg";
+import { encodePort, portId, type PortEdge } from "../src/lib/port";
+import { reconcile, reconcileIndex } from "../src/mirror";
+import { INDEX, MSG, stamped, type Append, type PortAppend, type Reply, type Want } from "../src/msg";
 import sealConfig from "../wrangler.sealer.jsonc?raw";
 import verifyConfig from "../wrangler.verifier.jsonc?raw";
 import endpointConfig from "../wrangler.jsonc?raw";
@@ -65,7 +69,7 @@ const id = "hgnc:3236";
 const scratch = (lit: string): Claim => ({ subject: id, predicate: "length", object: { lit },
   strand: "scratch", pin: null, read: "unread" });
 
-function mirror(name: string) {
+function mirror(name: string, port?: { PORT_PINS: Record<string, string>; PORT_LEVELS: Record<string, string> }) {
   const storage = new FakeStorage();
   const db = new Store({ storage } as never, {} as never);
   const shards = new Map([["genome", { db, storage }]]);
@@ -77,7 +81,7 @@ function mirror(name: string) {
     return shards.get(name)!.db;
   } } };
   const verifyEnv = { ...storeEnv, AUTHORITY_MIRRORS: "https://pins-one.example/read,https://pins-two.example/read" };
-  const sealerEnv = { ...storeEnv,
+  const sealerEnv = { ...storeEnv, ...port,
     VERIFIER: { fetch: (url: string, init: RequestInit) => verifier.fetch(new Request(url, init), verifyEnv as never) },
   };
   const env = { ...storeEnv,
@@ -94,16 +98,17 @@ function mirror(name: string) {
     method: "POST", headers: { "content-type": "application/json" },
     body: typeof message === "string" ? message : JSON.stringify(message),
   }))).json();
-  async function stamp(claims: Claim[], bits?: number) {
-    const reply = await post({ helix: MSG, type: "challenge", id });
+  async function postage(page: string, payload: string, bits?: number) {
+    const reply = await post({ helix: MSG, type: "challenge", id: page });
     if (reply.type !== "challenge") throw new Error(JSON.stringify(reply));
-    return mint(reply.scope, appendPayload(id, claims), reply.challenge, bits ?? reply.bits);
+    return mint(reply.scope, payload, reply.challenge, bits ?? reply.bits);
   }
-  async function append(claims: Claim[], delta?: string): Promise<Reply> {
-    const message: Append = { helix: MSG, type: "append", id, claims, stamp: null, ...(delta && { delta }) };
-    return post(stamped(message, await stamp(claims)));
+  const stamp = (claims: Claim[], bits?: number) => postage(id, appendPayload(id, claims), bits);
+  async function append(claims: Claim[], delta?: string, page = id): Promise<Reply> {
+    const message: Append = { helix: MSG, type: "append", id: page, claims, stamp: null, ...(delta && { delta }) };
+    return post(stamped(message, await postage(page, appendPayload(page, claims))));
   }
-  return { append, fetch, post, stamp, storage, db, url, promotion, storeEnv,
+  return { append, fetch, post, postage, stamp, storage, db, url, promotion, storeEnv,
     locus: async () => (await (await fetch(new Request(new URL("/wiki/" + id, url),
       { headers: { Accept: "application/json" } }))).json()) as Locus };
 }
@@ -151,6 +156,64 @@ describe("git/1 and bit/1 endpoint integration", () => {
     }
   }, 60_000);
 
+  it("discovers changed page heads across mirrors using pinned index slices", async () => {
+    const a = mirror("a"), b = mirror("b"), other = "ensembl:ENSG00000146648";
+    const initial = await a.db.genome();
+    const heads = Object.fromEntries(Object.entries(initial.loci).map(([id, locus]) => [id, locus.root]));
+    const index = { helix: MSG, type: "want", id: INDEX, limit: 1 };
+    const before = await a.post(index);
+    if (before.type !== "have") throw new Error(JSON.stringify(before));
+    expect(before.keys).toHaveLength(1);
+    const second = await a.post({ ...index, at: before.root, after: before.next });
+    expect(second).toMatchObject({ type: "have", root: before.root, keys: [{ key: expect.any(String) }] });
+    if (second.type !== "have") throw new Error(JSON.stringify(second));
+    expect(second.keys[0].key).not.toBe(before.keys[0].key);
+    expect(await b.post({ ...index, root: before.root })).toMatchObject({ type: "same", root: before.root });
+    const left = scratch("1668"), right = { ...scratch("1669"), subject: other };
+    const awaiting = await Promise.all([a.append([left]), b.append([right], undefined, other)]);
+    const [aa, bb] = awaiting;
+    if (aa.type !== "joined" || bb.type !== "joined") throw new Error(JSON.stringify(awaiting));
+    expect(await a.post({ ...index, at: before.root })).toMatchObject({ code: "root_mismatch" });
+    const changed = await reconcileIndex(heads, [a, b]);
+    expect(changed).toEqual(new Map([[id, new Set([aa.result.root])], [other, new Set([bb.result.root])]]));
+    expect((await reconcile(id, initial.loci[id].claims, [a, b])).missing).toEqual([left]);
+    expect((await reconcile(other, initial.loci[other].claims, [a, b])).missing).toEqual([right]);
+    const corrupt = { ...b, fetch: async (request: Request) => {
+      const reply: Reply = await (await b.fetch(request)).json();
+      if (reply.type === "branch" && "left" in reply) reply.left = "00".repeat(32);
+      return Response.json(reply);
+    } };
+    await expect(reconcileIndex(heads, [a, corrupt])).rejects.toThrow("root_mismatch");
+  });
+
+  it("converges stamped flat port messages to the catalog head without shipping levels or weights", async () => {
+    const edges = portVectors.edges.cat as PortEdge[];
+    const config = { PORT_PINS: { [portVectors.iface]: portVectors.pin_blob_hex },
+      PORT_LEVELS: Object.fromEntries(portVectors.levels_raw.cat.map(row => [row.edge_id, row.levels_hex])) };
+    const a = mirror("a", config), b = mirror("b", config), noPin = mirror("no-pin");
+    const ajv = new Ajv2020(), request = ajv.compile(requestSpec), reply = ajv.compile(replySpec);
+    const post = async (target: typeof a, edge: PortEdge) => {
+      const message: PortAppend = { helix: MSG, type: "append", id, edge, stamp: null };
+      const stamp = await target.postage(id, portId(edge));
+      expect(request({ ...message, stamp })).toBe(true);
+      const result = await target.post(stamped(message, stamp));
+      expect(reply(result), JSON.stringify(reply.errors)).toBe(true);
+      return result;
+    };
+    expect(hex(encodePort(edges[0]))).toBe(portVectors.edge_bytes_hex);
+    expect(portId(edges[0])).toBe(portVectors.edge_id);
+    await Promise.all([post(a, edges[0]), post(b, edges[1])]);
+    const [ab, ba] = await Promise.all([post(a, edges[1]), post(b, edges[0])]);
+    expect(ab).toEqual({ helix: MSG, type: "port", id, result: { root: portVectors.heads.cat.head, edge: portId(edges[1]) } });
+    expect(ba).toEqual({ helix: MSG, type: "port", id, result: { root: portVectors.heads.cat.head, edge: portId(edges[0]) } });
+    expect(await post(a, edges[0])).toEqual(ba);
+    expect(await post(noPin, edges[0])).toMatchObject({ type: "refuse", code: "unpinned" });
+    const weights = { helix: MSG, type: "append", id, edge: { ...edges[0], weights: portVectors.pin_blob_hex },
+      stamp: await a.postage(id, portId(edges[0])) };
+    expect(request(weights)).toBe(false);
+    expect(await a.post(weights)).toMatchObject({ code: "root_mismatch" });
+  });
+
   it("refuses absent, weak, mismatched and replayed stamps and mismatched roots", async () => {
     const a = mirror("a"), claims = [scratch("1440")];
     const base: Append = { helix: MSG, type: "append", id, claims, stamp: null };
@@ -181,7 +244,7 @@ describe("git/1 and bit/1 endpoint integration", () => {
       expect(await a.post({ ...append, stamp: next })).toMatchObject({ type: "joined" });
       const otherClaims = [{ ...claims[0], subject: other }];
       const otherStamp = mint(otherChallenge.scope, appendPayload(other, otherClaims), otherChallenge.challenge, otherChallenge.bits);
-      expect(await challengeStore(a.storeEnv as never, other).admit(other, otherClaims, otherStamp)).toBeNull();
+      expect(await challengeStore(a.storeEnv as never, other).admit(other, appendPayload(other, otherClaims), otherStamp)).toBeNull();
       expect(await a.post({ ...request, id: other })).toMatchObject({ type: "challenge" });
       const expiring = await a.stamp(claims);
       time.mockReturnValue(180_000);

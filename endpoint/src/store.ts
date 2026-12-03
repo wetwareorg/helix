@@ -3,10 +3,11 @@ import { buildIndex } from "./lib/og";
 import { GENOME_SEED } from "./generated/static";
 import { isId, type Claim, type Code, type Genome, type Locus } from "./lib/model";
 import { isStamp, verifyStamp } from "./lib/bit";
-import { hex } from "./lib/bytes";
-import { appendPayload, checkClaims, locusRoot, project, unionClaims, MAX_CLAIMS } from "./lib/claim-git";
+import { hex, unhex } from "./lib/bytes";
+import { checkClaims, locusRoot, project, unionClaims, MAX_CLAIMS } from "./lib/claim-git";
 import { eid, GitRefusal, join, root, step, vid } from "./lib/git";
-import { answerWant, type Want } from "./msg";
+import { joinCut, PortRefusal, portId, type PortEdge } from "./lib/port";
+import { INDEX, answerIndex, answerWant, indexHeads, type Want } from "./msg";
 
 export const INDEX_PAGES = 5000;
 const INDEX_CACHE_PAGES = 4;
@@ -19,7 +20,8 @@ const PROMOTION = "promotion";
 const PROMOTION_RETRY = 60_000;
 
 export type Env = { STORE: DurableObjectNamespace<Store> };
-type SealerEnv = Env & { VERIFIER: Fetcher };
+type SealerEnv = Env & { VERIFIER: Fetcher; PORT_PINS?: Record<string, string>; PORT_LEVELS?: Record<string, string> };
+export type PortResult = { root: string; edge: string } | { code: Code };
 export type Promotion = { id: string; claims: Claim[]; delta: string };
 export type JoinResult = { code: Code } | {
   root: string; previous: string; delta: string; step: string; count: number;
@@ -77,7 +79,19 @@ export class Store extends DurableObject<SealerEnv> {
   }
 
   async want(message: Want) {
+    if (message.id === INDEX) return answerIndex(message, await this.indexSnapshot());
     return answerWant(message, await this.locus(message.id));
+  }
+
+  private syncIndex?: Promise<ReturnType<typeof indexHeads>>;
+
+  private async indexSnapshot(): Promise<ReturnType<typeof indexHeads>> {
+    const pending = this.syncIndex ??= this.genome().then(({ loci }) =>
+      indexHeads(Object.fromEntries(Object.entries(loci).map(([id, locus]) => [id, locus.root]))));
+    try { return await pending; } catch (e) {
+      if (this.syncIndex === pending) this.syncIndex = undefined;
+      throw e;
+    }
   }
 
   private async pageIds(after: string | null, limit: number): Promise<{ ids: string[]; more: boolean }> {
@@ -162,14 +176,14 @@ export class Store extends DurableObject<SealerEnv> {
     });
   }
 
-  async admit(id: string, claims: Claim[], input: unknown): Promise<Code | null> {
+  async admit(id: string, payload: string, input: unknown): Promise<Code | null> {
     if (!isStamp(input)) return "bad_stamp";
     return this.serial("edge", async () => {
       const outstanding = await this.challenges(Date.now());
       const key = outstanding.findIndex(([challenge]) => challenge === input.challenge);
       const known = new Set(key < 0 ? [] : [input.challenge]);
       const code = verifyStamp(input, STAMP_BITS, known, new Set(),
-        { scope: scopeOf(id), payload: appendPayload(id, claims) });
+        { scope: scopeOf(id), payload });
       if (!code) {
         outstanding.splice(key, 1);
         await this.saveChallenges(outstanding);
@@ -224,6 +238,35 @@ export class Store extends DurableObject<SealerEnv> {
     }
   }
 
+  async portJoin(edge: PortEdge): Promise<PortResult> {
+    return this.serial("port", async () => {
+      const key = portId(edge);
+      const storage = this.ctx.storage;
+      const current = await storage.list<PortEdge>({ prefix: "port:" });
+      const edges = new Map([...current].map(([stored, value]) => [stored.slice("port:".length), value]));
+      edges.set(key, edge);
+      const pin = this.env.PORT_PINS?.[edge.iface];
+      const pins = new Map<string, Uint8Array>();
+      if (typeof pin === "string" && /^(?:[0-9a-f]{2})*$/.test(pin)) pins.set(edge.iface, unhex(pin));
+      const levels = new Map<string, Uint8Array>();
+      for (const id of edges.keys()) {
+        const raw = this.env.PORT_LEVELS?.[id];
+        if (typeof raw === "string" && /^(?:[0-9a-f]{2})*$/.test(raw)) levels.set(id, unhex(raw));
+      }
+      try {
+        if (!current.has("port:" + key)) {
+          joinCut([edge], levels, pins);
+          await storage.put("port:" + key, edge);
+        }
+        const { head } = joinCut([...edges.values()], levels, pins);
+        return { root: head, edge: key };
+      } catch (e) {
+        if (e instanceof PortRefusal) return { code: e.code };
+        throw e;
+      }
+    });
+  }
+
   async dahJoin(id: string, claims: Claim[], expected?: string): Promise<JoinResult> {
     if (!isId(id)) return { code: "bad_id" };
     if (claims.length > MAX_CLAIMS) return { code: "too_large" };
@@ -254,6 +297,7 @@ export class Store extends DurableObject<SealerEnv> {
           });
           this.cacheLocus(id, Promise.resolve(page));
           this.indexCache.clear();
+          this.syncIndex = undefined;
         }
         return { root: joined.nextRoot, previous: joined.previousRoot, delta: joined.deltaRoot, step: joined.bytes, count: next.length };
       } catch (e) {
@@ -281,4 +325,8 @@ export function challengeStore(env: Env, id: string): DurableObjectStub<Store> {
 
 export function promotionStore(env: Env, delta: string): DurableObjectStub<Store> {
   return env.STORE.get(env.STORE.idFromName("promotion:" + delta));
+}
+
+export function portStore(env: Env, id: string, iface: string): DurableObjectStub<Store> {
+  return env.STORE.get(env.STORE.idFromName("port:" + id + ":" + iface));
 }

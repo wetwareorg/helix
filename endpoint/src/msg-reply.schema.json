@@ -316,6 +316,25 @@
             "entry"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "helix": { "const": "msg/1" },
+            "type": { "const": "port" },
+            "id": { "type": "string" },
+            "result": {
+              "type": "object",
+              "properties": {
+                "root": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "edge": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+              },
+              "required": ["root", "edge"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["helix", "type", "id", "result"],
+          "additionalProperties": false
         }
       ]
     },

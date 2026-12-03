@@ -18,6 +18,7 @@ No field carries sender-supplied shallow-net weights or levels.
 | `want` | optional `root`, `at`, `after`, `limit` (1–32), `branch` | `have`, `branch`, `same`, or `refuse` |
 | `challenge` | none | `challenge { scope, challenge, expires, bits }` |
 | `append` | `claims`, `stamp`, optional `delta` | `joined`, `pending`, or `refuse` |
+| `append` | a flat `edge` instead of `claims`, and `stamp` | `port` or `refuse` |
 
 ## Page heads and validation
 
@@ -39,6 +40,16 @@ union. Different origins in the reference client are necessary, not proof of
 independent operators. Revalidate previously unseen template evidence at the
 receiving mirror before promotion.
 
+## Aggregate index slices
+
+Use `want` with `id: "index"` to discover changed pages before syncing their
+claims. The aggregate is a git/1 graph with no edges and one vertex per page:
+`{ id: "index:<page ID>", rank: 0, payload: <page head> }`. Use the same
+bounded pagination or pinned `v:` branch requests as for page heads. The
+reference client, `reconcileIndex`, skips matching subtrees and checks
+independent mirrors for changed vertex slices. Advertised heads are discovery
+only; use page-level reconciliation to verify and join the actual claims.
+
 ## Open-edge admission
 
 Request a challenge for the page. The stamp scope is `append:<lowercase page ID>`
@@ -55,6 +66,18 @@ through a read; a pending response is not proof of promotion. On an existing pag
 valid scratch claims in a mixed submission join before template verification.
 The pending reply follows a durable outbox write. An alarm retries unavailable
 authority paths; a definite refusal does not promote the template.
+
+## Flat ports
+
+Send `append` with `edge: { src, dst, out, iface, combine }` and a page-scoped
+stamp whose payload is the catalog port/1 edge ID. The receiver unions valid
+edges for the `(id, iface)` cut and returns `port { result: { edge, root } }`
+with the edge ID and joined head, or a refusal. Incompatible combines or a
+multi-edge `none`/`id` cut produce no new head.
+
+The private sealer uses receiver-configured JSON maps `PORT_PINS` (interface
+digest to hex bytes) and `PORT_LEVELS` (edge ID to hex replayed levels).
+Neither levels nor weights travel in the request or reply.
 
 ## Migration
 
