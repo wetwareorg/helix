@@ -15,8 +15,12 @@ const CHALLENGE_LIFETIME = 60_000;
 const MAX_CHALLENGES = 1024;
 const STAMP_BITS = 12;
 const CHALLENGES = "bit:challenges";
+const PROMOTION = "promotion";
+const PROMOTION_RETRY = 60_000;
 
 export type Env = { STORE: DurableObjectNamespace<Store> };
+type SealerEnv = Env & { VERIFIER: Fetcher };
+export type Promotion = { id: string; claims: Claim[]; delta: string };
 export type JoinResult = { code: Code } | {
   root: string; previous: string; delta: string; step: string; count: number;
 };
@@ -26,7 +30,7 @@ type Challenge = { scope: string; challenge: string; expires: number; bits: numb
 
 export function scopeOf(id: string): string { return "append:" + id.toLowerCase(); }
 
-export class Store extends DurableObject {
+export class Store extends DurableObject<SealerEnv> {
   private initialized?: Promise<void>;
   private readonly active = new Map<string, Promise<unknown>>();
   private readonly loci = new Map<string, Promise<Locus | null>>();
@@ -175,6 +179,11 @@ export class Store extends DurableObject {
   }
 
   async alarm(): Promise<void> {
+    const job = await this.serial(PROMOTION, () => this.ctx.storage.get<Promotion>(PROMOTION));
+    if (job) {
+      await this.promote(job);
+      return;
+    }
     await this.serial("edge", async () => {
       const outstanding = await this.challenges(Date.now());
       if (outstanding.length) await this.ctx.storage.setAlarm(Math.min(...outstanding.map(([, expires]) => expires)));
@@ -189,6 +198,30 @@ export class Store extends DurableObject {
   private async saveChallenges(outstanding: ChallengeRecord[]): Promise<void> {
     if (outstanding.length) await this.ctx.storage.put(CHALLENGES, outstanding);
     else await this.ctx.storage.delete(CHALLENGES);
+  }
+
+  async enqueuePromotion(job: Promotion): Promise<void> {
+    await this.serial(PROMOTION, async () => {
+      if (await this.ctx.storage.get(PROMOTION)) return;
+      await this.ctx.storage.setAlarm(Date.now());
+      await this.ctx.storage.put(PROMOTION, job);
+    });
+  }
+
+  private async promote(job: Promotion): Promise<void> {
+    try {
+      const checked = await this.env.VERIFIER.fetch("https://verifier.invalid/check", {
+        method: "POST", body: JSON.stringify(job),
+      });
+      if (!checked.ok && checked.status !== 422) {
+        await this.ctx.storage.setAlarm(Date.now() + PROMOTION_RETRY);
+        return;
+      }
+      if (checked.ok) await store(this.env).dahJoin(job.id, job.claims, job.delta);
+      await this.ctx.storage.delete(PROMOTION);
+    } catch {
+      await this.ctx.storage.setAlarm(Date.now() + PROMOTION_RETRY);
+    }
   }
 
   async dahJoin(id: string, claims: Claim[], expected?: string): Promise<JoinResult> {
@@ -244,4 +277,8 @@ export function store(env: Env): DurableObjectStub<Store> {
 
 export function challengeStore(env: Env, id: string): DurableObjectStub<Store> {
   return env.STORE.get(env.STORE.idFromName(scopeOf(id)));
+}
+
+export function promotionStore(env: Env, delta: string): DurableObjectStub<Store> {
+  return env.STORE.get(env.STORE.idFromName("promotion:" + delta));
 }

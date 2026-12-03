@@ -14,7 +14,6 @@
     { "pattern": "getwetware.xyz/msg*", "zone_name": "getwetware.xyz" }
   ],
   "services": [
-    { "binding": "VERIFIER", "service": "helix-verifier" },
     { "binding": "SEALER", "service": "helix-sealer" }
   ],
   "durable_objects": {

@@ -23,8 +23,10 @@ import endpointConfig from "../wrangler.jsonc?raw";
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
     ctx: unknown;
-    constructor(ctx: unknown) {
+    env: unknown;
+    constructor(ctx: unknown, env: unknown) {
       this.ctx = ctx;
+      this.env = env;
     }
   },
 }));
@@ -66,19 +68,28 @@ const scratch = (lit: string): Claim => ({ subject: id, predicate: "length", obj
 function mirror(name: string) {
   const storage = new FakeStorage();
   const db = new Store({ storage } as never, {} as never);
-  const shards = new Map([["genome", db]]);
+  const shards = new Map([["genome", { db, storage }]]);
   const storeEnv = { STORE: { idFromName: (name: string) => name, get: (name: string) => {
-    if (!shards.has(name)) shards.set(name, new Store({ storage: new FakeStorage() } as never, {} as never));
-    return shards.get(name)!;
+    if (!shards.has(name)) {
+      const storage = new FakeStorage();
+      shards.set(name, { storage, db: new Store({ storage } as never, sealerEnv as never) });
+    }
+    return shards.get(name)!.db;
   } } };
+  const verifyEnv = { ...storeEnv, AUTHORITY_MIRRORS: "https://pins-one.example/read,https://pins-two.example/read" };
+  const sealerEnv = { ...storeEnv,
+    VERIFIER: { fetch: (url: string, init: RequestInit) => verifier.fetch(new Request(url, init), verifyEnv as never) },
+  };
   const env = { ...storeEnv,
     SEALER: { fetch: (url: string, init: RequestInit) => sealer.fetch(new Request(url, init), storeEnv as never) },
-    VERIFIER: { fetch: (url: string, init: RequestInit) => verifier.fetch(new Request(url, init), storeEnv as never) },
   };
-  const pending: Promise<unknown>[] = [];
+  const promotion = (claims: Claim[]) => {
+    const row = shards.get("promotion:" + root(project(claims)));
+    if (!row || row.storage.alarm === null) throw new Error("promotion alarm not persisted");
+    return { db: new Store({ storage: row.storage } as never, sealerEnv as never), storage: row.storage };
+  };
   const url = "https://" + name + ".example/msg";
-  const fetch = (request: Request) => endpoint.fetch(request, env as never,
-    { waitUntil: (p: Promise<unknown>) => pending.push(p) } as never);
+  const fetch = (request: Request) => endpoint.fetch(request, env as never);
   const post = async (message: string | object): Promise<Reply> => (await fetch(new Request(url, {
     method: "POST", headers: { "content-type": "application/json" },
     body: typeof message === "string" ? message : JSON.stringify(message),
@@ -92,7 +103,7 @@ function mirror(name: string) {
     const message: Append = { helix: MSG, type: "append", id, claims, stamp: null, ...(delta && { delta }) };
     return post(stamped(message, await stamp(claims)));
   }
-  return { append, fetch, post, stamp, storage, db, url, pending, storeEnv,
+  return { append, fetch, post, stamp, storage, db, url, promotion, storeEnv,
     locus: async () => (await (await fetch(new Request(new URL("/wiki/" + id, url),
       { headers: { Accept: "application/json" } }))).json()) as Locus };
 }
@@ -220,11 +231,12 @@ describe("git/1 and bit/1 endpoint integration", () => {
     const a = mirror("a");
     const url = "https://rest.genenames.org/fetch/hgnc_id/3236";
     const lit = "Verified name";
-    let release!: (response: Response) => void;
-    const pending = new Promise<Response>(resolve => { release = resolve; });
+    let transient = true;
     const source = vi.fn((request: string) => {
-      if (request !== url) throw new Error("unexpected fetch: " + request);
-      return pending;
+      const path = new URL(request);
+      expect(path.searchParams.get("url")).toBe(url);
+      return path.hostname === "pins-two.example" && transient ? new Response(null, { status: 503 }) :
+        Response.json({ response: { docs: [{ name: lit }] } });
     });
     vi.stubGlobal("fetch", source);
     try {
@@ -234,10 +246,16 @@ describe("git/1 and bit/1 endpoint integration", () => {
       expect(await expected).toMatchObject({ type: "pending" });
       expect((await a.locus()).claims).not.toContainEqual(claim);
       expect(await a.append([scratch("2777")])).toMatchObject({ type: "joined" });
-      release(Response.json({ response: { docs: [{ name: lit }] } }));
-      await Promise.all(a.pending);
-      expect(source).toHaveBeenCalledOnce();
+      const first = a.promotion([claim]);
+      const initialAlarm = first.storage.alarm!;
+      await first.db.alarm();
+      expect(source.mock.calls.map(([request]) => new URL(request).hostname)).toEqual(["pins-one.example", "pins-two.example"]);
+      expect(first.storage.alarm).toBeGreaterThan(initialAlarm);
+      expect((await a.locus()).claims).not.toContainEqual(claim);
+      transient = false;
+      await a.promotion([claim]).db.alarm();
       expect((await a.locus()).claims).toEqual(expect.arrayContaining([claim, scratch("2777")]));
+      expect(first.storage.m.size).toBe(0);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -249,14 +267,16 @@ describe("git/1 and bit/1 endpoint integration", () => {
     const template: Claim = { subject: id, predicate: "label", object: { lit }, strand: "template", read: "metadata-only",
       pin: { source: "hgnc", url: "https://rest.genenames.org/fetch/hgnc_id/3236",
         release: "test", field: "/response/docs/0/name", digest: await pinDigest(lit) } };
-    const source = vi.fn(async () => Response.json({ response: { docs: [{ name: "Different name" }] } }));
+    const source = vi.fn(async (url: string) => Response.json({ response: { docs: [
+      { name: new URL(url).hostname === "pins-one.example" ? lit : "Different name" },
+    ] } }));
     vi.stubGlobal("fetch", source);
     try {
       const claims = [draft, template];
       expect(await a.append(claims, root(project(claims)))).toMatchObject({ type: "pending" });
       const immediately = (await a.locus()).claims;
-      await Promise.all(a.pending);
-      expect(source).toHaveBeenCalledOnce();
+      await a.promotion([template]).db.alarm();
+      expect(source).toHaveBeenCalledTimes(2);
       expect(immediately).toContainEqual(draft);
       expect((await a.locus()).claims).not.toContainEqual(template);
     } finally {
@@ -292,7 +312,8 @@ describe("git/1 and bit/1 endpoint integration", () => {
     expect((await get("/verify")).ok).toBe(false);
     expect((await get("/settle")).ok).toBe(false);
     for (const config of [sealConfig, verifyConfig]) expect(config).not.toMatch(/"routes"/);
-    for (const binding of ["SEALER", "VERIFIER"]) expect(endpointConfig).toContain('"binding": "' + binding + '"');
+    expect(endpointConfig).toContain('"binding": "SEALER"');
+    expect(sealConfig).toContain('"binding": "VERIFIER"');
   });
 
   it("does not trust a single same, a corrupt proof or two URLs at the same origin", async () => {

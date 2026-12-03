@@ -6,15 +6,19 @@ import { store, type Env } from "./store";
 
 export { Store } from "./store";
 
+type VerifierEnv = Env & { AUTHORITY_MIRRORS?: string };
+
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: VerifierEnv): Promise<Response> {
     if (request.method !== "POST" || new URL(request.url).pathname !== "/check")
       return Response.json({ code: "bad_envelope" }, { status: 404 });
     const value: unknown = await request.json();
     if (!fields(value, ["id", "claims", "delta"]) || !isId(value.id) || !Array.isArray(value.claims) ||
       value.claims.length > MAX_CLAIMS) return Response.json({ code: "bad_envelope" }, { status: 400 });
     const prior = (await store(env).locus(value.id))?.claims ?? [];
-    const code = await checkClaims(value.id, value.claims, prior) ?? await checkPins(value.claims as Claim[]);
-    return code ? Response.json({ code }, { status: 422 }) : new Response(null, { status: 204 });
+    const code = await checkClaims(value.id, value.claims, prior) ??
+      await checkPins(value.claims as Claim[], env.AUTHORITY_MIRRORS);
+    return code ? Response.json({ code }, { status: code === "unavailable" ? 503 : 422 }) :
+      new Response(null, { status: 204 });
   },
 };

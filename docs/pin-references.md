@@ -88,6 +88,16 @@ Papers have no JSON field that states a finding, so `binds` cannot be computed f
 | Wikipedia, Wikidata | no | discovery only: may suggest an ID or a PMID, never a pin |
 | Rendered helix page | no | refused as `reverse_flow` |
 
+## Independent authority paths
+
+Configure the private verifier Worker with `AUTHORITY_MIRRORS`, two comma-separated
+HTTPS endpoints on distinct origins operated independently. Each endpoint accepts
+`GET ?url=<encoded authority URL>` and returns the authority's JSON and HTTP status.
+Both paths must independently confirm the pin and clear retraction checks; two
+origins are not proof of independent operation, so the operator must verify that
+separately. Without the pair, template promotion remains pending rather than falling
+back to an unverified read.
+
 ## Optional attribution
 
 Reader and oracle attestations are optional metadata. They do not authorize an edit or raise the source ceiling. A paper identity pin can verify a citation, but does not on its own prove a semantic evidence claim.

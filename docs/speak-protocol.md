@@ -53,6 +53,8 @@ required parent head. A joined reply returns the actual missing delta root and
 a 108-byte step. Template submissions are `pending` until their claims are visible
 through a read; a pending response is not proof of promotion. On an existing page,
 valid scratch claims in a mixed submission join before template verification.
+The pending reply follows a durable outbox write. An alarm retries unavailable
+authority paths; a definite refusal does not promote the template.
 
 ## Migration
 

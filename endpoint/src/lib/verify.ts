@@ -15,6 +15,8 @@ class Fetcher {
   private active = 0;
   private waiting: (() => void)[] = [];
 
+  constructor(private readonly path: URL) {}
+
   async get(url: string): Promise<Fetched | "too_many"> {
     const hit = this.cache.get(url);
     if (hit) return hit;
@@ -31,7 +33,9 @@ class Fetcher {
       this.active++;
     }
     try {
-      return await fetchJson(url);
+      const target = new URL(this.path.href);
+      target.searchParams.set("url", url);
+      return await fetchJson(target.href);
     } finally {
       const next = this.waiting.shift();
       if (next) next();
@@ -40,13 +44,32 @@ class Fetcher {
   }
 }
 
-export async function checkPins(claims: Claim[]): Promise<Code | null> {
+export async function checkPins(claims: Claim[], mirrors: string | undefined): Promise<Code | null> {
+  let paths: URL[];
+  try {
+    paths = (mirrors ?? "").split(",").map(path => new URL(path.trim()));
+  } catch {
+    return "unavailable";
+  }
+  if (paths.length !== 2 || paths[0].origin === paths[1].origin ||
+    paths.some(path => path.protocol !== "https:" || path.username || path.password || path.search || path.hash))
+    return "unavailable";
+  let unavailable = false;
+  for (const path of paths) {
+    const code = await checkPath(claims, path);
+    if (code === "unavailable") unavailable = true;
+    else if (code) return code;
+  }
+  return unavailable ? "unavailable" : null;
+}
+
+async function checkPath(claims: Claim[], path: URL): Promise<Code | null> {
   const templates = claims.filter(c => c.strand === "template");
   for (const c of templates) {
     if (!c.pin) return "unpinned";
     if (badSource(c)) return "bad_source";
   }
-  const fetcher = new Fetcher();
+  const fetcher = new Fetcher(path);
 
   const pinned = await Promise.all(templates.map((c) => fetcher.get(c.pin!.url)));
   let i = 0;
