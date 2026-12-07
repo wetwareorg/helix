@@ -78,7 +78,7 @@ cid := ^cid:[0-9a-f]{64}$                     # a claim reference, never a page 
 - A `printed` claim points to a print transcript entry by its ordinal and digest. The wiki does not hold the sequence.
 - A `plan` stays on the scratch strand. It neither modifies the sequence commitment nor proves a print occurred.
 - A `dna:` page is a transcript, never a declaration of a holder or transfer.
-- `web1:` and `kline1:` never cross (K4): a web root is not a K-line head, a 64-hex reference is never a `dna:` or `git:` ID, and the `dna:`-only predicates refuse them. Neither carries a template claim, since no pin source resolves them.
+- `web1:` and `kline1:` never cross (K4): a web root is not a K-line head, a 64-hex reference is never a `dna:` or `git:` ID, and the `dna:`-only predicates refuse them. Neither carries a template claim, since no pin source resolves them, and neither takes appends: its `append:` stamp scope exceeds the 64-character `bit/1` scope. They are cited as objects of ID predicates (`part-of`, `same-as`, ...), and as `port/1` sources and interfaces.
 - `rna:` and `aas:` are reserved for sequence-addressed pages. The prototype does not create them, because it has no canonical sequence form or authority to resolve against.
 - A DOI is reached through its `pmid:`, or its `ppr:` while a preprint has no published version (`skills/resolve-locus.md`), never used as an ID.
 - Versions (`ENST00000275493.7`, UniProt `entryVersion 302`) live in the pin, because `.` is outside the ID alphabet.

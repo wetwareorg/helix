@@ -81,5 +81,10 @@ describe("web1:/kline1: page namespaces (K4)", () => {
       pin: null, read: "metadata-only" };
     expect(predicateError(claim)).toBe("bad_predicate");
     expect(predicateError({ ...claim, subject: "dna:" + h64.slice(0, 32) })).toBeNull();
+    // Other pages cite content heads through id predicates.
+    expect(predicateError({ subject: "pmid:4913914", predicate: "part-of", object: { id: "web1:" + h64 }, strand: "scratch",
+      pin: null, read: "unread" })).toBeNull();
+    expect(predicateError({ subject: "pmid:4913914", predicate: "part-of", object: { id: "web1:" + h64.slice(32) },
+      strand: "scratch", pin: null, read: "unread" })).toBe("bad_id");
   });
 });
