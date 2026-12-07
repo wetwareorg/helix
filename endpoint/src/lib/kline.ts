@@ -39,7 +39,7 @@ export function fmtCents(c: number | null): string {
 const rises = (after: number | null, before: number | null) => after !== null && (before === null || after > before);
 
 type Webs = (root: string) => Uint8Array | undefined;
-export type Composed = { head: string; levels: Uint8Array[]; d: number[] };
+export type Composed = { head: string; levels: Uint8Array[]; d: number[]; grid: number[] };
 
 function unpack(blob: Uint8Array): UnpackedWeb1 {
   try {
@@ -65,7 +65,7 @@ export function compose(blobs: Uint8Array[], decoded = new Map<string, Uint8Arra
   for (const w of ws.slice(1)) levels.push(applyStageUnpacked(w, levels[levels.length - 1]));
   let h = sha256(utf8("deep1"));
   for (let i = 0; i < blobs.length; i++) h = sha256(concatBytes(h, unhex(digest(blobs[i])), sha256(levels[i])));
-  return { head: hex(h), levels, d: ws.map(w => w.dOut) };
+  return { head: hex(h), levels, d: ws.map(w => w.dOut), grid: ws[0].grid };
 }
 
 export function klineHead(roots: string[]): string {
@@ -74,7 +74,8 @@ export function klineHead(roots: string[]): string {
   return hex(h);
 }
 
-export type KlineUse = { inputs: Uint8Array[]; target: Uint8Array };
+/** A use's inputs and target levels; `shape` is the target's grid + (d,), by default the deep net's output shape. */
+export type KlineUse = { inputs: Uint8Array[]; target: Uint8Array; shape?: number[] };
 export type ReplayedUse = { deep: string; levels: Uint8Array; d: number; supports: boolean };
 export type Replayed = { head: string; critic: string; recalled: boolean; uses: ReplayedUse[] };
 
@@ -113,7 +114,10 @@ export function replayKline(text: string, webs: Webs, uses: KlineUse[], decoded 
   const supported = new Set<string>();
   uses.forEach((u, j) => {
     const c = compose([...u.inputs, ...stages], decoded);
-    const us = c.levels.slice(u.inputs.length - 1).map(l => invMae2dp(l, u.target));
+    const shape = u.shape ?? [...c.grid, c.d[c.d.length - 1]];
+    const k = u.inputs.length - 1;
+    const same = (d: number) => shape.length === c.grid.length + 1 && c.grid.every((g, i) => g === shape[i]) && shape[c.grid.length] === d;
+    const us = c.levels.slice(k).map((l, i) => same(c.d[k + i]) ? invMae2dp(l, u.target) : null);
     const t = digest(u.target);
     const supports = us.slice(1).every((a, i) => rises(a, us[i]));
     if (supports) supported.add(t);

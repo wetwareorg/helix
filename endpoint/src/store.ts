@@ -40,7 +40,7 @@ type SealerEnv = Env & {
   PORT_KLINES?: Record<string, PortKline[]>;
 };
 /** A locally pinned K-line for an iface's cut: its kline1 text and, per use, input web1 roots and target levels. */
-export type PortKline = { kline: string; uses: { inputs: string[]; target: string }[] };
+export type PortKline = { kline: string; uses: { inputs: string[]; target: string; shape?: number[] }[] };
 type Source = { levels: Uint8Array; d: number };
 const HEXBYTES = /^(?:[0-9a-f]{2})*$/;
 export type PortResult = { root: string; edge: string } | { code: Code };
@@ -387,13 +387,14 @@ export class Store extends DurableObject<SealerEnv> {
         if (!k || typeof k.kline !== "string" || !Array.isArray(k.uses)) continue;
         try {
           const uses: KlineUse[] = k.uses.map(u => {
-            if (!u || !Array.isArray(u.inputs) || typeof u.target !== "string" || !HEXBYTES.test(u.target))
+            if (!u || !Array.isArray(u.inputs) || typeof u.target !== "string" || !HEXBYTES.test(u.target)
+              || (u.shape !== undefined && !(Array.isArray(u.shape) && u.shape.every(Number.isInteger))))
               throw new KlineRefusal("bad_kline", "use");
             return { inputs: u.inputs.map(r => {
               const b = typeof r === "string" ? webs.get(r) : undefined;
               if (!b) throw new KlineRefusal("unpinned", String(r));
               return b;
-            }), target: unhex(u.target) };
+            }), target: unhex(u.target), shape: u.shape };
           });
           const replayed = replayKline(k.kline, r => webs.get(r), uses, this.decoded);
           if (!replayed.recalled) continue;

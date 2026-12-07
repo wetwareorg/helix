@@ -57,6 +57,12 @@ describe("engram-1 golden vectors from wetwareorg/web", () => {
     expect(code(text, r => r === vectors.port.id.iface ? Uint8Array.of(1) : get(r))).toBe("root_mismatch");
     expect(code(text, get, [uses[1], uses[0]])).toBe("mismatch");
     expect(code(text, get, uses.slice(0, 1))).toBe("mismatch");
+    // A target of another shape scores none, as in web, even when its byte count matches.
+    const flat = uses.map(u => ({ ...u, shape: [u.target.length, 1] }));
+    expect(code(text, get, uses.map(u => ({ ...u, shape: [32, 32, 1] })))).toBe("ok");
+    const none = text.replace(/utility=[0-9.]+,[0-9.]+/g, "utility=none,none");
+    expect(code(none, get, flat)).toBe("ok");
+    expect(replayKline(none, get, flat).recalled).toBe(false);
   });
 });
 
