@@ -31,14 +31,18 @@ export const NAMESPACES: Record<string, RegExp> = {
   pmid: /^[1-9][0-9]*$/,
   ppr: /^PPR[1-9][0-9]*$/,
   dna: /^[0-9a-f]{32}$/,
+  web1: /^[0-9a-f]{64}$/,
+  kline1: /^[0-9a-f]{64}$/,
 };
 
 const ID_SHAPE = /^[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}$/;
+// Content heads (web1 roots, kline1 heads) are the only references longer than 32 characters.
+const CONTENT_ID = /^(?:web1|kline1):[0-9a-f]{64}$/;
 export const CID = /^cid:[0-9a-f]{64}$/;
 export const HEX64 = /^[0-9a-f]{64}$/;
 
 export function isId(s: unknown): s is string {
-  if (typeof s !== "string" || !ID_SHAPE.test(s)) return false;
+  if (typeof s !== "string" || !(ID_SHAPE.test(s) || CONTENT_ID.test(s))) return false;
   const [ns, ref] = splitId(s);
   return Object.hasOwn(NAMESPACES, ns) && NAMESPACES[ns].test(ref);
 }
