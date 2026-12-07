@@ -56,6 +56,7 @@ A page ID has the form `namespace:reference`:
 
 ```text { type: notebook.cell }
 id  := ^[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}$   and namespace in the table below
+     | ^(web1|kline1):[0-9a-f]{64}$         # content heads, the only references over 32 characters
 cid := ^cid:[0-9a-f]{64}$                     # a claim reference, never a page ID
 ```
 
@@ -69,12 +70,15 @@ cid := ^cid:[0-9a-f]{64}$                     # a claim reference, never a page 
 | `pmid` | paper | `^[1-9][0-9]*$` | `pmid:4913914` | PubMed / Europe PMC |
 | `ppr` | preprint (bioRxiv, medRxiv and other servers Europe PMC indexes) | `^PPR[1-9][0-9]*$` | `ppr:PPR1336032` | Europe PMC |
 | `dna` | unowned chromosome sequence and print transcript | `^[0-9a-f]{32}$` | `dna:2407f4cf57fef567cfc6672450d7c108` | no template pin source configured |
+| `web1` | a `web1` network, by its root `sha256(bytes)` (wetwareorg/web §2) | `^[0-9a-f]{64}$` | `web1:6f963ddcef912d0ca9523c93c4f3d86abc3b855ec9433486eaf8e6872775d200` | the bytes themselves; no template pin source |
+| `kline1` | a `kline1` K-line, by its head (wetwareorg/web §17) | `^[0-9a-f]{64}$` | `kline1:` + a K-line head | the replayed record; no template pin source |
 | `rna`, `aas` | unnamed sequence | reserved | — | none yet |
 
 - The reference must match its namespace pattern exactly, so each object has one spelling (`pdb:1m17` is refused). Any other namespace, `aa:` and `doi:10.1038/...` are refused with `bad_id`.
 - A `printed` claim points to a print transcript entry by its ordinal and digest. The wiki does not hold the sequence.
 - A `plan` stays on the scratch strand. It neither modifies the sequence commitment nor proves a print occurred.
 - A `dna:` page is a transcript, never a declaration of a holder or transfer.
+- `web1:` and `kline1:` never cross (K4): a web root is not a K-line head, a 64-hex reference is never a `dna:` or `git:` ID, and the `dna:`-only predicates refuse them. Neither carries a template claim, since no pin source resolves them, and neither takes appends: its `append:` stamp scope exceeds the 64-character `bit/1` scope. They are cited as objects of ID predicates (`part-of`, `same-as`, ...), and as `port/1` sources and interfaces.
 - `rna:` and `aas:` are reserved for sequence-addressed pages. The prototype does not create them, because it has no canonical sequence form or authority to resolve against.
 - A DOI is reached through its `pmid:`, or its `ppr:` while a preprint has no published version (`skills/resolve-locus.md`), never used as an ID.
 - Versions (`ENST00000275493.7`, UniProt `entryVersion 302`) live in the pin, because `.` is outside the ID alphabet.

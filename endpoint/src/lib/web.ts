@@ -158,15 +158,15 @@ function sineAt(k: number): bigint {
   return -quarterSin(SINE_N - m);
 }
 
-let cachedAxis256: bigint[] | null = null;
-function exactAxis256(): bigint[] {
-  if (cachedAxis256) return cachedAxis256;
-  const out: bigint[] = new Array(LEVELS);
-  const denom = BigInt(LEVELS - 1);
-  for (let i = 0; i < LEVELS; i++) {
-    out[i] = rdiv((2n * BigInt(i) - denom) << EXACT_Q, denom);
-  }
-  cachedAxis256 = out;
+const axes = new Map<number, bigint[]>();
+/** The §3 axis of size n in Q30: round_half_even((2i - (n - 1)) 2^30 / (n - 1)). */
+function exactAxis(n: number): bigint[] {
+  const hit = axes.get(n);
+  if (hit) return hit;
+  const out: bigint[] = new Array(n);
+  const denom = BigInt(n - 1);
+  for (let i = 0; i < n; i++) out[i] = rdiv((2n * BigInt(i) - denom) << EXACT_Q, denom);
+  axes.set(n, out);
   return out;
 }
 
@@ -209,24 +209,16 @@ function exactLevelScalar(y: bigint): number {
   return Number(v);
 }
 
-export function applyStageUnpacked(w: UnpackedWeb1, srcLevels: Uint8Array): Uint8Array {
-  const dIn = w.grid.length;
-  if (!w.grid.every(g => g === LEVELS)) throw new WebRefusal("bad_stage", "stage grid must be 256 per channel");
-  if (!srcLevels.length || srcLevels.length % dIn !== 0) {
-    throw new WebRefusal("bad_stage", "source levels length must be divisible by input channels");
-  }
-  const axis = exactAxis256();
+function exactForward(w: UnpackedWeb1, points: number, at: (i: number) => bigint[]): Uint8Array {
   const shift = EXACT_Q - WEIGHT_Q;
   const omega0 = BigInt(w.omega0);
   const b1s = w.b1.map(v => v << shift);
   const b2s = w.b2.map(v => v << shift);
   const b3s = w.b3.map(v => v << shift);
-  const out = new Uint8Array((srcLevels.length / dIn) * w.dOut);
+  const out = new Uint8Array(points * w.dOut);
   let pos = 0;
-  for (let i = 0; i < srcLevels.length; i += dIn) {
-    const x: bigint[] = new Array(dIn);
-    for (let k = 0; k < dIn; k++) x[k] = axis[srcLevels[i + k]];
-    const z1 = exactMatmulVec(x, w.w1);
+  for (let i = 0; i < points; i++) {
+    const z1 = exactMatmulVec(at(i), w.w1);
     const h1 = z1.map((v, j) => exactSinScalar(omega0 * (v + b1s[j])));
     const z2 = exactMatmulVec(h1, w.w2);
     const h2 = z2.map((v, j) => exactSinScalar(v + b2s[j]));
@@ -234,6 +226,43 @@ export function applyStageUnpacked(w: UnpackedWeb1, srcLevels: Uint8Array): Uint
     for (let j = 0; j < b3s.length; j++) out[pos++] = exactLevelScalar(y[j] + b3s[j]);
   }
   return out;
+}
+
+export function applyStageUnpacked(w: UnpackedWeb1, srcLevels: Uint8Array): Uint8Array {
+  const dIn = w.grid.length;
+  if (!w.grid.every(g => g === LEVELS)) throw new WebRefusal("bad_stage", "stage grid must be 256 per channel");
+  if (!srcLevels.length || srcLevels.length % dIn !== 0) {
+    throw new WebRefusal("bad_stage", "source levels length must be divisible by input channels");
+  }
+  const axis = exactAxis(LEVELS);
+  return exactForward(w, srcLevels.length / dIn, i => {
+    const x: bigint[] = new Array(dIn);
+    for (let k = 0; k < dIn; k++) x[k] = axis[srcLevels[i * dIn + k]];
+    return x;
+  });
+}
+
+/** The largest grid exactDecode evaluates, in output bytes: a pinned volume past it is not a port source. */
+export const MAX_DECODE_BYTES = 1 << 20;
+
+/** `exact_decode`: the web's own grid as uint8 levels, row-major over grid + (dOut,), in Q30 integers. */
+export function exactDecodeUnpacked(w: UnpackedWeb1): Uint8Array {
+  const grid = w.grid;
+  const ax = grid.map(exactAxis);
+  const points = grid.reduce((a, b) => a * b, 1);
+  if (points * w.dOut > MAX_DECODE_BYTES) throw new WebRefusal("too_large", `decodes to ${points * w.dOut} bytes`);
+  return exactForward(w, points, i => {
+    const x: bigint[] = new Array(grid.length);
+    for (let k = grid.length - 1; k >= 0; k--) {
+      x[k] = ax[k][i % grid[k]];
+      i = Math.floor(i / grid[k]);
+    }
+    return x;
+  });
+}
+
+export function exactDecode(blob: Uint8Array): Uint8Array {
+  return exactDecodeUnpacked(unpackWeb1(blob));
 }
 
 export function applyStage(pinBlob: Uint8Array, srcLevels: Uint8Array): Uint8Array {

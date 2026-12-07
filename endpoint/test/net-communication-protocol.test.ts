@@ -5,6 +5,7 @@ import Ajv2020 from "ajv/dist/2020";
 import requestSpec from "../src/msg-request.schema.json";
 import replySpec from "../src/msg-reply.schema.json";
 import portVectors from "../../critic/vectors/port-1.json";
+import engram from "../../critic/vectors/engram-1.json";
 import { spawnSync } from "node:child_process";
 import { env as processEnv } from "node:process";
 import { URL as NodeURL } from "node:url";
@@ -229,6 +230,9 @@ function mirror(name: string, port?: {
   PORT_SRC_LEVELS?: Record<string, string>;
   PORT_COMBINE?: Record<string, 0 | 1 | 2 | 3>;
   PORT_TRUST_CONE?: Record<string, string[]>;
+  PORT_WEBS?: Record<string, string>;
+  PORT_KLINES?: Record<string, { kline: string; uses: { inputs: string[]; target: string }[] }[]>;
+  PORT_CANDIDATES?: Record<string, string>;
 },
   storage = new FakeStorage()) {
   const db = new Store({ storage } as never, {} as never);
@@ -757,6 +761,54 @@ describe("git/1 and bit/1 endpoint integration", () => {
     expect(await outbox.enqueuePromotion({ id, claims: [refutation], delta })).toBeNull();
     expect(await outbox.enqueuePromotion({ id, claims: [scratch("7777")], delta })).toBe("collision");
   });
+
+  it("derives the max cone from locally recalled kline1 %use deep1 heads and src levels from pinned web1", async () => {
+    const send = async (target: ReturnType<typeof mirror>, edge: PortEdge) =>
+      target.post(stamped({ helix: MSG, type: "append", id, edge, stamp: null }, await target.postage(id, portId(edge))));
+    const webs = Object.fromEntries(Object.entries(engram.webs).map(([root, w]) => [root, w.hex]));
+    const { iface, edges, head } = engram.port.max;
+    const max = edges as PortEdge[];
+    const pin = { [iface]: webs[iface] };
+    const recalled = { kline: engram.klines[0].text, uses: engram.uses };
+    const unrecalled = { kline: engram.klines[1].text, uses: engram.uses };
+    expect(max.map(e => e.src)).toEqual(engram.klines[0].deep);
+
+    // No PORT_SRC_LEVELS, PORT_LEVELS or PORT_TRUST_CONE: the cone and the source levels are replayed locally.
+    const live = mirror("kline-cone", { PORT_PINS: pin, PORT_WEBS: webs, PORT_COMBINE: { [iface]: 3 },
+      PORT_KLINES: { [iface]: [recalled, unrecalled] } });
+    expect(await send(live, max[0])).toMatchObject({ type: "port" });
+    expect(await send(live, max[1])).toEqual({ helix: MSG, type: "port", id, result: { root: head, edge: portId(max[1]) } });
+    // %use heads of a K-line that is not recalled stay out of the cone.
+    expect(await send(live, engram.port.out_of_cone[0] as PortEdge)).toMatchObject({ type: "refuse", code: "unpinned" });
+
+    // A bare kline1 %head is a stage recipe, never a cone member.
+    const kHead = mirror("kline-head", { PORT_PINS: pin, PORT_WEBS: webs, PORT_COMBINE: { [iface]: 3 },
+      PORT_KLINES: { [iface]: [unrecalled] }, PORT_TRUST_CONE: { [iface]: [engram.klines[0].head] } });
+    expect(await send(kHead, max[0])).toMatchObject({ type: "refuse", code: "unpinned" });
+
+    // A forged utility, or a stage web missing locally, replays nothing: the cut fails closed.
+    const forged = mirror("kline-forged", { PORT_PINS: pin, PORT_WEBS: webs, PORT_COMBINE: { [iface]: 3 },
+      PORT_KLINES: { [iface]: [{ ...recalled, kline: recalled.kline.replace("237.97", "237.98") }] } });
+    expect(await send(forged, max[0])).toMatchObject({ type: "refuse", code: "unpinned" });
+    const { [engram.port.id.iface]: _stage, ...withoutStage } = webs;
+    const missing = mirror("kline-missing", { PORT_PINS: pin, PORT_WEBS: withoutStage, PORT_COMBINE: { [iface]: 3 },
+      PORT_KLINES: { [iface]: [recalled] } });
+    expect(await send(missing, max[0])).toMatchObject({ type: "refuse", code: "unpinned" });
+
+    // Candidate-only K-line material is discovery-only: never enrolled into the cone or the pins.
+    const candidate = mirror("kline-candidate", { PORT_PINS: pin, PORT_COMBINE: { [iface]: 3 }, PORT_CANDIDATES: webs });
+    expect(await send(candidate, max[0])).toMatchObject({ type: "refuse", code: "unpinned" });
+
+    // An id cut whose src is a pinned web1 root reads exact_decode of that web as its source levels.
+    const idCut = engram.port.id;
+    const fromWeb = mirror("web1-src", { PORT_PINS: { [idCut.iface]: webs[idCut.iface] }, PORT_WEBS: webs,
+      PORT_COMBINE: { [idCut.iface]: 1 } });
+    expect(await send(fromWeb, idCut.edge as PortEdge)).toEqual({
+      helix: MSG, type: "port", id, result: { root: idCut.head, edge: portId(idCut.edge as PortEdge) } });
+    const unpinnedSrc = mirror("web1-src-unpinned", { PORT_PINS: { [idCut.iface]: webs[idCut.iface] },
+      PORT_COMBINE: { [idCut.iface]: 1 } });
+    expect(await send(unpinnedSrc, idCut.edge as PortEdge)).toMatchObject({ type: "refuse", code: "mismatch" });
+  }, 60_000);
 
   it("checks verifyPin before applyStage, fails closed on max without PORT_TRUST_CONE, and ignores PORT_CANDIDATES", async () => {
     const maxEdges = portVectors.edges.max as PortEdge[];

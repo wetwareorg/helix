@@ -8,7 +8,9 @@ import { checkClaims, locusRoot, project, unionClaims, MAX_CLAIMS } from "./lib/
 import { EMPTY, eid, GitRefusal, join, root, step, vid, type Edge, type Graph, type Vertex } from "./lib/git";
 import { jcs, type Json } from "./lib/jcs";
 import { joinCut, PortRefusal, portId, samePortEdge, verifyPin, type PortEdge } from "./lib/port";
-import { applyStageUnpacked, WebRefusal } from "./lib/web";
+import { KlineRefusal, replayKline, type KlineUse } from "./lib/kline";
+import { applyStageUnpacked, exactDecodeUnpacked, unpackWeb1, WebRefusal } from "./lib/web";
+import { sha256 } from "@noble/hashes/sha2.js";
 import { INDEX, answerGraphIndexed, answerIndex, answerWant, indexGraph, indexHeads, isGraphId, type GraphIndex, type Want } from "./msg";
 
 export const INDEX_PAGES = 5000;
@@ -34,7 +36,13 @@ type SealerEnv = Env & {
   PORT_SRC_LEVELS?: Record<string, string>;
   PORT_COMBINE?: Record<string, 0 | 1 | 2 | 3>;
   PORT_TRUST_CONE?: Record<string, string[]>;
+  PORT_WEBS?: Record<string, string>;
+  PORT_KLINES?: Record<string, PortKline[]>;
 };
+/** A locally pinned K-line for an iface's cut: its kline1 text and, per use, input web1 roots and target levels. */
+export type PortKline = { kline: string; uses: { inputs: string[]; target: string; shape?: number[] }[] };
+type Source = { levels: Uint8Array; d: number };
+const HEXBYTES = /^(?:[0-9a-f]{2})*$/;
 export type PortResult = { root: string; edge: string } | { code: Code };
 export type Promotion = { id: string; claims: Claim[]; delta: string };
 type PromotionSchedule = Record<string, { due: number; expires?: number; attempts: number }>;
@@ -52,6 +60,9 @@ export class Store extends DurableObject<SealerEnv> {
   private readonly active = new Map<string, Promise<unknown>>();
   private readonly loci = new Map<string, Promise<Locus | null>>();
   private readonly graphCache = new Map<string, { head: string; indexed: GraphIndex }>();
+  private webs?: Map<string, Uint8Array>;
+  private readonly decoded = new Map<string, Uint8Array>();
+  private readonly cones = new Map<string, Map<string, Source> | undefined>();
   private dahCache?: Promise<{ format: "git/1"; root: string; vertices: number; edges: number; max_rank: number }>;
 
   async init(): Promise<void> {
@@ -326,6 +337,78 @@ export class Store extends DurableObject<SealerEnv> {
     }
   }
 
+  /** PORT_WEBS entries whose bytes hash to their key and parse as canonical web1; anything else is not pinned. */
+  private localWebs(): Map<string, Uint8Array> {
+    if (this.webs) return this.webs;
+    const out = new Map<string, Uint8Array>();
+    for (const [root, raw] of Object.entries(this.env.PORT_WEBS ?? {})) {
+      if (typeof raw !== "string" || !HEXBYTES.test(raw)) continue;
+      const blob = unhex(raw);
+      if (hex(sha256(blob)) !== root) continue;
+      try {
+        unpackWeb1(blob);
+      } catch (e) {
+        if (e instanceof WebRefusal) continue;
+        throw e;
+      }
+      out.set(root, blob);
+    }
+    return this.webs = out;
+  }
+
+  /** A pinned web1 root as a port source: its exact_decode levels. */
+  private webSource(root: string): Source | undefined {
+    const blob = this.localWebs().get(root);
+    if (!blob) return undefined;
+    const w = unpackWeb1(blob);
+    let levels = this.decoded.get(root);
+    if (!levels) {
+      try {
+        levels = exactDecodeUnpacked(w);
+      } catch (e) {
+        if (e instanceof WebRefusal) return undefined;
+        throw e;
+      }
+      this.decoded.set(root, levels);
+    }
+    return { levels, d: w.dOut };
+  }
+
+  /** The cone derived for an iface from PORT_KLINES: every %use deep1 head of each K-line this reactor replays
+   *  from PORT_WEBS and finds recalled, with that deep net's output levels. Undefined when none is configured. */
+  private klineCone(iface: string): Map<string, Source> | undefined {
+    if (this.cones.has(iface)) return this.cones.get(iface);
+    const list = this.env.PORT_KLINES?.[iface];
+    let cone: Map<string, Source> | undefined;
+    if (Array.isArray(list)) {
+      cone = new Map();
+      const webs = this.localWebs();
+      for (const k of list) {
+        if (!k || typeof k.kline !== "string" || !Array.isArray(k.uses)) continue;
+        try {
+          const uses: KlineUse[] = k.uses.map(u => {
+            if (!u || !Array.isArray(u.inputs) || typeof u.target !== "string" || !HEXBYTES.test(u.target)
+              || (u.shape !== undefined && !(Array.isArray(u.shape) && u.shape.every(Number.isInteger))))
+              throw new KlineRefusal("bad_kline", "use");
+            return { inputs: u.inputs.map(r => {
+              const b = typeof r === "string" ? webs.get(r) : undefined;
+              if (!b) throw new KlineRefusal("unpinned", String(r));
+              return b;
+            }), target: unhex(u.target), shape: u.shape };
+          });
+          const replayed = replayKline(k.kline, r => webs.get(r), uses, this.decoded);
+          if (!replayed.recalled) continue;
+          for (const u of replayed.uses) cone.set(u.deep, { levels: u.levels, d: u.d });
+        } catch (e) {
+          if (e instanceof KlineRefusal || e instanceof WebRefusal) continue;
+          throw e;
+        }
+      }
+    }
+    this.cones.set(iface, cone);
+    return cone;
+  }
+
   async portJoin(edge: PortEdge): Promise<PortResult> {
     return this.serial("port", async () => {
       const key = portId(edge);
@@ -357,17 +440,27 @@ export class Store extends DurableObject<SealerEnv> {
         throw e;
       }
 
+      // The cone is the static PORT_TRUST_CONE plus the replayed %use heads of locally recalled K-lines.
       const coneList = this.env.PORT_TRUST_CONE?.[edge.iface];
-      const trustCone = Array.isArray(coneList) ? new Set(coneList) : undefined;
+      const derived = this.klineCone(edge.iface);
+      const trustCone = Array.isArray(coneList) || derived
+        ? new Set([...(Array.isArray(coneList) ? coneList : []), ...(derived?.keys() ?? [])]) : undefined;
       if (combine === 3 && !trustCone) return { code: "unpinned" };
       if (trustCone && list.some(e => !trustCone.has(e.src))) return { code: "unpinned" };
 
       const levels = new Map<string, Uint8Array>();
       for (const [id, item] of edges) {
         const srcHex = this.env.PORT_SRC_LEVELS?.[id] ?? this.env.PORT_SRC_LEVELS?.[item.src];
-        if (typeof srcHex === "string" && /^(?:[0-9a-f]{2})*$/.test(srcHex)) {
+        let src: Uint8Array | undefined;
+        if (typeof srcHex === "string" && HEXBYTES.test(srcHex)) src = unhex(srcHex);
+        else {
+          const local = derived?.get(item.src) ?? this.webSource(item.src);
+          if (local && local.d !== unpacked.grid.length) return { code: "mismatch" };
+          src = local?.levels;
+        }
+        if (src) {
           try {
-            levels.set(id, applyStageUnpacked(unpacked, unhex(srcHex)));
+            levels.set(id, applyStageUnpacked(unpacked, src));
             continue;
           } catch (e) {
             if (e instanceof WebRefusal) return { code: e.code === "bad_stage" ? "mismatch" : "bad_weight" };
