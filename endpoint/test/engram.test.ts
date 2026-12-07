@@ -24,6 +24,10 @@ describe("engram-1 golden vectors from wetwareorg/web", () => {
 
   it("reproduces exact_decode of every pinned web1 on its own grid", () => {
     for (const [root, want] of Object.entries(vectors.exact_decode)) expect(digest(exactDecode(webs.get(root)!))).toBe(want);
+    const big = webs.get(vectors.uses[0].inputs[0])!.slice();
+    new DataView(big.buffer).setUint16(8, 1025, true);
+    new DataView(big.buffer).setUint16(10, 1025, true);
+    expect(() => exactDecode(big)).toThrow(/too_large/);
   });
 
   it("replays both K-lines: deep heads, output levels and recall", () => {

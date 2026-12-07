@@ -362,7 +362,15 @@ export class Store extends DurableObject<SealerEnv> {
     if (!blob) return undefined;
     const w = unpackWeb1(blob);
     let levels = this.decoded.get(root);
-    if (!levels) this.decoded.set(root, levels = exactDecodeUnpacked(w));
+    if (!levels) {
+      try {
+        levels = exactDecodeUnpacked(w);
+      } catch (e) {
+        if (e instanceof WebRefusal) return undefined;
+        throw e;
+      }
+      this.decoded.set(root, levels);
+    }
     return { levels, d: w.dOut };
   }
 

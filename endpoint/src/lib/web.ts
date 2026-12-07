@@ -242,11 +242,15 @@ export function applyStageUnpacked(w: UnpackedWeb1, srcLevels: Uint8Array): Uint
   });
 }
 
+/** The largest grid exactDecode evaluates, in output bytes: a pinned volume past it is not a port source. */
+export const MAX_DECODE_BYTES = 1 << 20;
+
 /** `exact_decode`: the web's own grid as uint8 levels, row-major over grid + (dOut,), in Q30 integers. */
 export function exactDecodeUnpacked(w: UnpackedWeb1): Uint8Array {
   const grid = w.grid;
   const ax = grid.map(exactAxis);
   const points = grid.reduce((a, b) => a * b, 1);
+  if (points * w.dOut > MAX_DECODE_BYTES) throw new WebRefusal("too_large", `decodes to ${points * w.dOut} bytes`);
   return exactForward(w, points, i => {
     const x: bigint[] = new Array(grid.length);
     for (let k = grid.length - 1; k >= 0; k--) {
