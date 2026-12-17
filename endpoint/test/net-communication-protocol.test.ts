@@ -644,7 +644,17 @@ describe("git/1 and bit/1 endpoint integration", () => {
   it("publishes strict schemas, preserves the wiki read binding and leaves internal workers unadvertised", async () => {
     const a = mirror("a"), origin = new URL(a.url);
     const get = async (path: string) => a.fetch(new Request(new URL(path, origin)));
-    const discovery: { request: { schema: string }; reply: { schema: string } } = await (await get("/.well-known/agent-card.json")).json();
+    const discovery: {
+      request: { schema: string };
+      reply: { schema: string };
+      services: Array<{ id: string; url: string; openapi: string; mcp: string }>;
+    } = await (await get("/.well-known/agent-card.json")).json();
+    expect(discovery.services).toContainEqual(expect.objectContaining({
+      id: "verifier",
+      url: `${origin.origin}/checks`,
+      openapi: `${origin.origin}/checks/openapi.json`,
+      mcp: `${origin.origin}/checks/mcp`,
+    }));
     const ajv = new Ajv2020();
     const requestSchema = ajv.compile(await (await get(discovery.request.schema)).json() as object);
     const replySchema = ajv.compile(await (await get(discovery.reply.schema)).json() as object);
