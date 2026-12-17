@@ -23,7 +23,9 @@ export default {
     try { path = decodeURIComponent(url.pathname); } catch { return error("bad_id", null, 400); }
     const db = store(env);
     if (path === "/msg" || path === "/.well-known/agent-card.json") {
-      if (request.method === "GET") return Response.json(msgInterface(url));
+      if (request.method === "GET") {
+        return Response.json(path === "/.well-known/agent-card.json" ? agentCard(url) : msgInterface(url));
+      }
       if (request.method !== "POST" || path !== "/msg") return error("bad_envelope", null, 405);
       return speak(request, { want: message => db.want(message), issue: id => challengeStore(env, id).issue(id),
         append: message => append(message, env), graph: message => appendGraph(message, env),
@@ -152,5 +154,23 @@ function msgInterface(url: URL) {
     protocol: MSG,
     request: { url: `${url.origin}/msg`, method: "POST", schema: `${url.origin}/msg/schema/request` },
     reply: { schema: `${url.origin}/msg/schema/reply` },
+  };
+}
+
+function agentCard(url: URL) {
+  return {
+    ...msgInterface(url),
+    services: [
+      {
+        id: "verifier",
+        name: "Wetware Verifier",
+        description: "Deterministic CPU verifier for agents (gate_action, verify_artifact, confirm_binding).",
+        url: `${url.origin}/checks`,
+        openapi: `${url.origin}/checks/openapi.json`,
+        mcp: `${url.origin}/checks/mcp`,
+        instructions: `${url.origin}/checks/bot.txt`,
+        repository: "https://github.com/wetwareorg/verifier",
+      },
+    ],
   };
 }
