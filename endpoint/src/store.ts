@@ -175,31 +175,34 @@ export class Store extends DurableObject<SealerEnv> {
     return { ...GENOME_SEED, loci };
   }
 
-  /** The index, at most INDEX_PAGES pages at a time; `next` is the cursor for the rest. */
-  async index(after: string | null = null): Promise<string> {
-    const cached = this.indexCache.get(after);
+  /** The index, at most `limit` pages at a time (default INDEX_PAGES); `next` is the cursor for the rest. */
+  async index(after: string | null = null, limit: number = INDEX_PAGES): Promise<string> {
+    const safeLimit = Math.max(1, Math.min(INDEX_PAGES, Math.floor(limit)));
+    const cacheKey = `${after ?? ""}:${safeLimit}`;
+    const cached = this.indexCache.get(cacheKey);
     if (cached) return cached;
-    const pending = this.buildIndexPage(after);
+    const pending = this.buildIndexPage(after, safeLimit);
     if (this.indexCache.size >= INDEX_CACHE_PAGES) {
       this.indexCache.delete(this.indexCache.keys().next().value!);
     }
-    this.indexCache.set(after, pending);
+    this.indexCache.set(cacheKey, pending);
     try {
       return await pending;
     } catch (error) {
-      if (this.indexCache.get(after) === pending) this.indexCache.delete(after);
+      if (this.indexCache.get(cacheKey) === pending) this.indexCache.delete(cacheKey);
       throw error;
     }
   }
 
-  private indexCache = new Map<string | null, Promise<string>>();
+  private indexCache = new Map<string, Promise<string>>();
 
-  private async buildIndexPage(after: string | null): Promise<string> {
+  private async buildIndexPage(after: string | null, limit: number): Promise<string> {
     await this.init();
-    const { ids, more } = await this.pageIds(after, INDEX_PAGES);
+    const { ids, more } = await this.pageIds(after, limit);
     const genome = await this.genomeOf(ids);
     const updated = (await this.ctx.storage.get<string>("updated"))!;
-    const next = more ? "/index?after=" + encodeURIComponent(ids[ids.length - 1]) : undefined;
+    const qs = limit !== INDEX_PAGES ? `&limit=${limit}` : "";
+    const next = more ? "/index?after=" + encodeURIComponent(ids[ids.length - 1]) + qs : undefined;
     return buildIndex(genome, updated, next);
   }
 
