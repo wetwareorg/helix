@@ -38,14 +38,49 @@ export default {
       });
     }
     if (path === "/index") {
-      if (request.method !== "GET") return error("bad_envelope", null, 405);
-      return new Response(await db.index(url.searchParams.get("after")), {
-        headers: { "content-type": "text/plain; charset=utf-8", "Helix-Content": "data" },
+      if (request.method !== "GET" && request.method !== "HEAD") return error("bad_envelope", null, 405);
+      const rawLimit = url.searchParams.get("limit");
+      const parsedLimit = rawLimit === null ? 100 : Number(rawLimit);
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 5000) {
+        return error("bad_envelope", null, 400);
+      }
+      const body = request.method === "HEAD" ? null : await db.index(url.searchParams.get("after"), parsedLimit);
+      return new Response(body, {
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "public, max-age=300",
+          "Helix-Content": "data",
+        },
       });
     }
     if (path === "/dah") {
-      if (request.method !== "GET") return error("bad_envelope", null, 405);
+      if (request.method !== "GET" && request.method !== "HEAD") return error("bad_envelope", null, 405);
+      if (request.method === "HEAD") {
+        return new Response(null, { headers: { "content-type": "application/json", "Helix-Content": "data" } });
+      }
       return Response.json(await db.dahSummary(), { headers: { "Helix-Content": "data" } });
+    }
+    if (path === "/wiki" || path === "/wiki/") {
+      if (request.method !== "GET" && request.method !== "HEAD") return error("bad_envelope", null, 405);
+      const overview = wikiOverview(url);
+      if (wantsJson(request)) {
+        return new Response(request.method === "HEAD" ? null : JSON.stringify(overview), {
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "public, max-age=300",
+            vary: "Accept",
+            "Helix-Content": "data",
+          },
+        });
+      }
+      return new Response(request.method === "HEAD" ? null : wikiOverviewMarkdown(url), {
+        headers: {
+          "content-type": "text/markdown; charset=utf-8",
+          "cache-control": "public, max-age=300",
+          vary: "Accept",
+          "Helix-Content": "data",
+        },
+      });
     }
     if (!path.startsWith("/wiki/")) return error("bad_id", null, 400);
     const id = path.slice("/wiki/".length);
@@ -147,6 +182,43 @@ function error(code: Code, id: string | null, status: number, extra: Record<stri
     status,
     headers: { "content-type": "application/json", ...extra },
   });
+}
+
+function wikiOverview(url: URL) {
+  return {
+    name: "Helix Bio Vault",
+    protocol: MSG,
+    description:
+      "Content-addressed biological knowledge vault (PDB, ChEBI, UniProt, HGNC, PubMed) served over HTTP and msg/1.",
+    endpoints: {
+      page: `${url.origin}/wiki/{id}`,
+      index: `${url.origin}/index?limit=100`,
+      dah: `${url.origin}/dah`,
+      msg: `${url.origin}/msg`,
+      agent_card: `${url.origin}/.well-known/agent-card.json`,
+    },
+    examples: [
+      `${url.origin}/wiki/pdb:1M17`,
+      `${url.origin}/wiki/uniprot:P00533`,
+    ],
+  };
+}
+
+function wikiOverviewMarkdown(url: URL): string {
+  return `# Helix Bio Vault (${url.origin}/wiki)
+
+Content-addressed biological knowledge vault (PDB, ChEBI, UniProt, HGNC, PubMed) served over HTTP and \`${MSG}\`.
+
+## Endpoints
+- Page (Markdown or JSON via \`Accept\`): \`GET ${url.origin}/wiki/{id}\`
+- Paginated index (default 100, max 5000): \`GET ${url.origin}/index?limit=100\`
+- DAH summary: \`GET ${url.origin}/dah\`
+- Reactor wire: \`POST ${url.origin}/msg\` ([schema](${url.origin}/msg/schema/request))
+
+## Examples
+- [pdb:1M17](${url.origin}/wiki/pdb:1M17)
+- [uniprot:P00533](${url.origin}/wiki/uniprot:P00533)
+`;
 }
 
 function msgInterface(url: URL) {
