@@ -18,6 +18,16 @@ type Env = StoreEnv & { SEALER: Fetcher };
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const res = await handleRequest(request, env);
+    const headers = new Headers(res.headers);
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("X-Frame-Options", "DENY");
+    headers.set("Referrer-Policy", "no-referrer");
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  },
+};
+
+async function handleRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     let path: string;
     try { path = decodeURIComponent(url.pathname); } catch { return error("bad_id", null, 400); }
@@ -105,8 +115,7 @@ export default {
     if (wantsJson(request)) return Response.json(locus, { headers });
     return new Response(await render(id, locus, DISCLAIMER),
       { headers: { ...headers, "content-type": "text/markdown; charset=utf-8" } });
-  },
-};
+}
 
 async function append(message: Append, env: Env): Promise<Reply> {
   const { id, claims, stamp, delta } = message;
